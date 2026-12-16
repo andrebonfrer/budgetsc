@@ -337,9 +337,10 @@ spec_validate <- function(spec) {
       if (length(f) == 3L) f <- f[-2L]
       rhs <- attr(stats::terms(f), "term.labels"); tr <- trc %||% "budgetdummy"
       if (!tr %in% rhs) problems <- c(problems, paste0("post.f_X must contain post.tr_col ('", tr, "')"))
-      known <- c("tau", "budgetdummy", "heldout_block", "post_tau", "post_tau_c", names(.get_dotted(spec, "post.windows") %||% list(win_0_7 = 1, win_8_20 = 1, win_21_40 = 1)))
+      known <- c("tau", "budgetdummy", "heldout_block", "post_tau", "post_tau_c", "pre_tau_c", "heldout_tau_c", names(.get_dotted(spec, "post.windows") %||% list(win_0_7 = 1, win_8_20 = 1, win_21_40 = 1)))
       unk <- setdiff(rhs, known)
       if (sum(c("tau", "post_tau", "post_tau_c") %in% rhs) > 1L) problems <- c(problems, "post.f_X: use only one of tau, post_tau and post_tau_c")
+      if ("tau" %in% rhs && any(c("pre_tau_c", "heldout_tau_c") %in% rhs)) problems <- c(problems, "post.f_X: tau (one trend through all weeks) cannot be combined with the segment trends pre_tau_c and heldout_tau_c")
       if (length(unk)) problems <- c(problems, paste0("post.f_X term(s) not among the event-time regressors (", paste(known, collapse = ", "), "): ", paste(unk, collapse = ", ")))
     }
   }

@@ -154,6 +154,15 @@ post_backend_scmbayes <- function(p, scfit, outcome, spec, lock = NULL) {
 #'   week. Use it instead of `tau`, not with it;
 #' * `post_tau`: the same trend uncentred (event week on post weeks, 0 before).
 #'   The coefficient on `budgetdummy` is then the effect in the adoption week;
+#' * `pre_tau_c`, `heldout_tau_c`: slopes within the matched pre weeks and within
+#'   the held-out pre weeks, each centred on its own segment and 0 elsewhere.
+#'   With `~ 1 + pre_tau_c + heldout_block + heldout_tau_c + budgetdummy +
+#'   post_tau_c` the trend is split into three segments while the intercept,
+#'   `heldout_block` and `budgetdummy` keep their meaning as segment means
+#'   (matched gap, held-out shift, average post effect). The held-out slope rests
+#'   on `post.heldout_weeks` points per unit and is shrunk toward zero by the
+#'   hierarchical prior; `heldout_tau_c` is all zeros when there are no held-out
+#'   weeks;
 #' * `win_0_7`, `win_8_20`, `win_21_40` (or the names in `post.windows`): post
 #'   windows, for dynamics. To moderate one of them set `post.tr_col` to its name.
 #'
@@ -203,6 +212,11 @@ post_backend_gap <- function(p, scfit, outcome, spec, lock = NULL) {
   ## budgetdummy stays the unit's AVERAGE post effect and the coefficient on post_tau_c is its change per week
   dta[, post_tau_c := 0]
   dta[tau >= 0L, post_tau_c := tau - mean(tau), by = customer_id]
+  ## the same for the two pre segments: a slope within the matched weeks and a slope within the held-out weeks, each centred
+  ## on its own segment so that the intercept stays the mean matched gap and heldout_block the mean held-out shift
+  dta[, `:=`(pre_tau_c = 0, heldout_tau_c = 0)]
+  dta[tau < -hw, pre_tau_c := tau - mean(tau), by = customer_id]
+  if (hw > 0L) dta[tau >= -hw & tau < 0L, heldout_tau_c := tau - mean(tau), by = customer_id]
   drop_ids <- .incomplete_moderator_units(dta, spec$post$f_Z)
   if (length(drop_ids)) dta <- dta[!customer_id %in% drop_ids]
   ids <- as.character(unique(dta$customer_id))
@@ -304,4 +318,4 @@ job_fun_default <- function() function(run, job, lock) {
   first_week_on_or_after(tl$events$public_launch, tl$origin)
 }
 
-utils::globalVariables(c("customer_id", "wID", "budgetdummy", "wID_cal", "heldout_block", "tau", "post_tau", "post_tau_c"))
+utils::globalVariables(c("customer_id", "wID", "budgetdummy", "wID_cal", "heldout_block", "tau", "post_tau", "post_tau_c", "pre_tau_c", "heldout_tau_c"))

@@ -46,6 +46,14 @@ effect and the coefficient on \code{post_tau_c} is the change in the effect per
 week. Use it instead of \code{tau}, not with it;
 \item \code{post_tau}: the same trend uncentred (event week on post weeks, 0 before).
 The coefficient on \code{budgetdummy} is then the effect in the adoption week;
+\item \code{pre_tau_c}, \code{heldout_tau_c}: slopes within the matched pre weeks and within
+the held-out pre weeks, each centred on its own segment and 0 elsewhere.
+With \code{~ 1 + pre_tau_c + heldout_block + heldout_tau_c + budgetdummy + post_tau_c} the trend is split into three segments while the intercept,
+\code{heldout_block} and \code{budgetdummy} keep their meaning as segment means
+(matched gap, held-out shift, average post effect). The held-out slope rests
+on \code{post.heldout_weeks} points per unit and is shrunk toward zero by the
+hierarchical prior; \code{heldout_tau_c} is all zeros when there are no held-out
+weeks;
 \item \code{win_0_7}, \code{win_8_20}, \code{win_21_40} (or the names in \code{post.windows}): post
 windows, for dynamics. To moderate one of them set \code{post.tr_col} to its name.
 }

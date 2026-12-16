@@ -160,3 +160,9 @@ test_that("0.6.3: post-only trend terms are accepted and exclusive", {
   expect_error(spec_validate(spec_modify(s, "post.f_X" = "~ 1 + tau + budgetdummy + post_tau_c")), "only one of")
   expect_false(identical(spec_id(ok), spec_id(s)))
 })
+
+test_that("0.6.4: segment trends are accepted and cannot be combined with tau", {
+  s <- spec_two_launch()
+  expect_silent(spec_validate(spec_modify(s, "post.f_X" = "~ 1 + pre_tau_c + heldout_block + heldout_tau_c + budgetdummy + post_tau_c")))
+  expect_error(spec_validate(spec_modify(s, "post.f_X" = "~ 1 + tau + heldout_tau_c + budgetdummy")), "cannot be combined")
+})

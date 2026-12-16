@@ -1,3 +1,12 @@
+# budgetsc 0.6.4
+
+* **`pre_tau_c`** and **`heldout_tau_c`** in `post.f_X` (gap-based Stage 2): slopes within the matched pre weeks and
+  within the held-out pre weeks, each centred on its own segment and 0 elsewhere. Together with `post_tau_c` (0.6.3)
+  they split the trend into three segments, `~ 1 + pre_tau_c + heldout_block + heldout_tau_c + budgetdummy + post_tau_c`,
+  while the intercept, `heldout_block` and `budgetdummy` remain the segment means (matched gap, held-out shift,
+  average post effect). `spec_validate()` rejects combining them with the two-sided `tau`. Existing specs, run ids and
+  results are unchanged.
+
 # budgetsc 0.6.3
 
 A trend that is active only once the budget is active, for the gap-based Stage 2 (`post.backend = "scmbayes_gap"`).
