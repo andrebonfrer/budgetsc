@@ -38,6 +38,14 @@ prior shrinks every coefficient other than the treatment one toward zero):
 (default \code{sc.match_end}; all zeros when that is 0), the weeks the SC fit did
 not use. Its coefficient is the held-out divergence, and including it keeps
 those weeks out of the baseline for the treatment coefficient;
+\item \code{post_tau_c}: event week minus the unit's mean post event week, on post
+weeks only (0 before adoption; the mean is over the post weeks the unit keeps
+after any masking). A trend that is active only once the unit is treated:
+with it the coefficient on \code{budgetdummy} remains the unit's average post
+effect and the coefficient on \code{post_tau_c} is the change in the effect per
+week. Use it instead of \code{tau}, not with it;
+\item \code{post_tau}: the same trend uncentred (event week on post weeks, 0 before).
+The coefficient on \code{budgetdummy} is then the effect in the adoption week;
 \item \code{win_0_7}, \code{win_8_20}, \code{win_21_40} (or the names in \code{post.windows}): post
 windows, for dynamics. To moderate one of them set \code{post.tr_col} to its name.
 }
