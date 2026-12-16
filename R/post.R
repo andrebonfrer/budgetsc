@@ -146,6 +146,23 @@ post_backend_scmbayes <- function(p, scfit, outcome, spec, lock = NULL) {
 #'   (default `sc.match_end`; all zeros when that is 0), the weeks the SC fit did
 #'   not use. Its coefficient is the held-out divergence, and including it keeps
 #'   those weeks out of the baseline for the treatment coefficient;
+#' * `post_tau_c`: event week minus the unit's mean post event week, on post
+#'   weeks only (0 before adoption; the mean is over the post weeks the unit keeps
+#'   after any masking). A trend that is active only once the unit is treated:
+#'   with it the coefficient on `budgetdummy` remains the unit's average post
+#'   effect and the coefficient on `post_tau_c` is the change in the effect per
+#'   week. Use it instead of `tau`, not with it;
+#' * `post_tau`: the same trend uncentred (event week on post weeks, 0 before).
+#'   The coefficient on `budgetdummy` is then the effect in the adoption week;
+#' * `pre_tau_c`, `heldout_tau_c`: slopes within the matched pre weeks and within
+#'   the held-out pre weeks, each centred on its own segment and 0 elsewhere.
+#'   With `~ 1 + pre_tau_c + heldout_block + heldout_tau_c + budgetdummy +
+#'   post_tau_c` the trend is split into three segments while the intercept,
+#'   `heldout_block` and `budgetdummy` keep their meaning as segment means
+#'   (matched gap, held-out shift, average post effect). The held-out slope rests
+#'   on `post.heldout_weeks` points per unit and is shrunk toward zero by the
+#'   hierarchical prior; `heldout_tau_c` is all zeros when there are no held-out
+#'   weeks;
 #' * `win_0_7`, `win_8_20`, `win_21_40` (or the names in `post.windows`): post
 #'   windows, for dynamics. To moderate one of them set `post.tr_col` to its name.
 #'
@@ -177,6 +194,7 @@ post_backend_gap <- function(p, scfit, outcome, spec, lock = NULL) {
   ## event-time regressors for post.f_X (unused unless the formula names them; defaults reproduce `~ 1 + budgetdummy`)
   hw <- as.integer(spec$post$heldout_weeks %||% spec$sc$match_end %||% 0L)
   dta[, heldout_block := as.integer(hw > 0L & tau >= -hw & tau < 0L)]
+  dta[, post_tau := as.numeric(tau) * budgetdummy]             # trend that is active only from adoption on (0 in every pre week)
   win <- spec$post$windows %||% list(win_0_7 = c(0L, 7L), win_8_20 = c(8L, 20L), win_21_40 = c(21L, 40L))
   for (nm in names(win)) dta[, (nm) := as.integer(tau >= win[[nm]][1] & tau <= win[[nm]][2])]
   ## two-launch design: treated post weeks on or after the public launch are not used (the donors gain access then)
@@ -190,6 +208,15 @@ post_backend_gap <- function(p, scfit, outcome, spec, lock = NULL) {
     ## retained week becomes L + H + 1. The index is only a row label for Stage 2 (event time enters through `tau`).
     dta[, wID := wID - max(wID) + (L + H + 1L), by = customer_id]
   }
+  ## post trend centred on each unit's own retained post weeks (after any masking): with it in f_X the coefficient on
+  ## budgetdummy stays the unit's AVERAGE post effect and the coefficient on post_tau_c is its change per week
+  dta[, post_tau_c := 0]
+  dta[tau >= 0L, post_tau_c := tau - mean(tau), by = customer_id]
+  ## the same for the two pre segments: a slope within the matched weeks and a slope within the held-out weeks, each centred
+  ## on its own segment so that the intercept stays the mean matched gap and heldout_block the mean held-out shift
+  dta[, `:=`(pre_tau_c = 0, heldout_tau_c = 0)]
+  dta[tau < -hw, pre_tau_c := tau - mean(tau), by = customer_id]
+  if (hw > 0L) dta[tau >= -hw & tau < 0L, heldout_tau_c := tau - mean(tau), by = customer_id]
   drop_ids <- .incomplete_moderator_units(dta, spec$post$f_Z)
   if (length(drop_ids)) dta <- dta[!customer_id %in% drop_ids]
   ids <- as.character(unique(dta$customer_id))
@@ -291,4 +318,4 @@ job_fun_default <- function() function(run, job, lock) {
   first_week_on_or_after(tl$events$public_launch, tl$origin)
 }
 
-utils::globalVariables(c("customer_id", "wID", "budgetdummy", "wID_cal", "heldout_block", "tau"))
+utils::globalVariables(c("customer_id", "wID", "budgetdummy", "wID_cal", "heldout_block", "tau", "post_tau", "post_tau_c", "pre_tau_c", "heldout_tau_c"))

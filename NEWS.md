@@ -1,3 +1,27 @@
+# budgetsc 0.6.4
+
+* **`pre_tau_c`** and **`heldout_tau_c`** in `post.f_X` (gap-based Stage 2): slopes within the matched pre weeks and
+  within the held-out pre weeks, each centred on its own segment and 0 elsewhere. Together with `post_tau_c` (0.6.3)
+  they split the trend into three segments, `~ 1 + pre_tau_c + heldout_block + heldout_tau_c + budgetdummy + post_tau_c`,
+  while the intercept, `heldout_block` and `budgetdummy` remain the segment means (matched gap, held-out shift,
+  average post effect). `spec_validate()` rejects combining them with the two-sided `tau`. Existing specs, run ids and
+  results are unchanged.
+
+# budgetsc 0.6.3
+
+A trend that is active only once the budget is active, for the gap-based Stage 2 (`post.backend = "scmbayes_gap"`).
+Existing specs, run ids and results are unchanged.
+
+* **`post_tau_c`** in `post.f_X`: event week minus the unit's mean post event week on post weeks, 0 before adoption
+  (the mean is taken over the post weeks the unit keeps after the two-launch mask). With
+  `~ 1 + heldout_block + budgetdummy + post_tau_c` the coefficient on `budgetdummy` remains each unit's average post
+  effect, so it and its moderators are comparable with the no-trend form, and the coefficient on `post_tau_c` is the
+  change in the effect per week. The pre-period gap is modelled as flat, so post-period movement is no longer projected
+  back to adoption as it is with the two-sided `tau`.
+* **`post_tau`**: the same trend uncentred; the coefficient on `budgetdummy` is then the effect in the adoption week.
+* `spec_validate()` accepts the two new terms and rejects a formula that combines more than one of `tau`, `post_tau`
+  and `post_tau_c`.
+
 # budgetsc 0.6.2
 
 Support for augMultiSynth 0.3.8 (converged weight solver) and 0.3.9 (ridge augmentation). Existing specs, run ids and

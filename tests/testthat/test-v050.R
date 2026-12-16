@@ -151,3 +151,18 @@ test_that("gap_ate can be restricted to adoption weeks; unit effects and pre-fit
   expect_equal(sum(pf[outcome == "numarrears", units]), nrow(u))
   expect_true(all(pf$mean_pre_rmspe >= 0))
 })
+
+test_that("0.6.3: post-only trend terms are accepted and exclusive", {
+  s <- spec_two_launch()
+  ok <- spec_modify(s, "post.f_X" = "~ 1 + heldout_block + budgetdummy + post_tau_c")
+  expect_silent(spec_validate(ok))
+  expect_silent(spec_validate(spec_modify(s, "post.f_X" = "~ 1 + budgetdummy + post_tau")))
+  expect_error(spec_validate(spec_modify(s, "post.f_X" = "~ 1 + tau + budgetdummy + post_tau_c")), "only one of")
+  expect_false(identical(spec_id(ok), spec_id(s)))
+})
+
+test_that("0.6.4: segment trends are accepted and cannot be combined with tau", {
+  s <- spec_two_launch()
+  expect_silent(spec_validate(spec_modify(s, "post.f_X" = "~ 1 + pre_tau_c + heldout_block + heldout_tau_c + budgetdummy + post_tau_c")))
+  expect_error(spec_validate(spec_modify(s, "post.f_X" = "~ 1 + tau + heldout_tau_c + budgetdummy")), "cannot be combined")
+})
