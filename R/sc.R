@@ -99,6 +99,12 @@ fit_sc <- function(run, backend = NULL) {
     bsc_log(run, "two_launch design: donor eligibility 'per_unit' ignored (donors are untreated before the public launch); using 'global'")
     elig <- "global"
   }
+  if (identical(spec$sample$design, "later_adopters") && isTRUE(spec$sample$later_adopters$mask) && identical(elig, "per_unit")) {
+    # masked later adopters: the donors adopt from launch + H on and treated post weeks from then on are masked, so every donor
+    # is untreated throughout the weeks that are used
+    bsc_log(run, "later_adopters with mask: donor eligibility 'per_unit' ignored (treated post weeks are masked from launch + H); using 'global'")
+    elig <- "global"
+  }
   per_unit <- identical(elig, "per_unit")
   ti <- .treat_time_index(sample, Yprep$unit_vals, Yprep$time_vals, per_unit = per_unit)
   tt <- ti$treat_time; tr_idx <- ti$treated_idx

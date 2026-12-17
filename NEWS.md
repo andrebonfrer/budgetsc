@@ -1,3 +1,12 @@
+# budgetsc 0.6.5
+
+* **Masked later-adopters design.** `sample.design = "later_adopters"` with
+  `sample.later_adopters = list(mask = TRUE, min_post = 8)` uses the setters adopting from launch + H on as ONE donor pool for
+  every treated unit and masks treated post weeks from launch + H on in the gap-based Stage 2, the mirror of the two-launch
+  design one launch later. Treated units with fewer than `min_post` unmasked post weeks are dropped; `fit_sc()` codes the
+  donors never-treated. Without the option the design is unchanged (a donor must adopt after each treated unit's own post
+  window). Existing specs, run ids and results are unchanged.
+
 # budgetsc 0.6.4
 
 * **`pre_tau_c`** and **`heldout_tau_c`** in `post.f_X` (gap-based Stage 2): slopes within the matched pre weeks and
