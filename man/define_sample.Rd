@@ -15,7 +15,7 @@ define_sample(p, spec)
 A list of class \code{bsc_sample}: \code{ids} (customer_id, role, cohort,
 treat_wID, minBudgetDate, real_onset_wID), \code{window} (L, H, match_end,
 launch_wID, truncate_wID, launch_date, public_launch_wID, mask_wID: NA unless
-\code{two_launch}), \code{funnel} (data.table of filter steps and counts), and \code{panel}
+\code{two_launch} or \code{later_adopters} with \code{sample.later_adopters$mask = TRUE}), \code{funnel} (data.table of filter steps and counts), and \code{panel}
 (rows for the kept customers, with \code{budgetdummy} and \code{donor} recoded for the
 design).
 }
@@ -35,6 +35,13 @@ the relative-adoption-week band (\code{sc.donor_band}). Use \code{sample.n_lags}
 than the weeks of data before the pilot start (timeline \code{n_lags_pilot}).
 }
 \details{
+From 0.6.5, \code{later_adopters} with \code{sample.later_adopters = list(mask = TRUE, min_post = 8)}: the donors are the setters adopting from launch + H on, used as
+one pool for every treated unit (\code{fit_sc()} codes them never-treated), and
+treated post weeks from launch + H on are masked in the post stage
+(\code{window$mask_wID}); treated units with fewer than \code{min_post} unmasked post
+weeks are dropped. Without it (the default) a donor must adopt after each
+treated unit's own post window (\code{sc.donor_eligibility = "per_unit"}).
+
 From 0.6.0 also \code{onboarding_intent} (helper \code{\link[=spec_onboarding_intent]{spec_onboarding_intent()}}): among
 customers who began onboarding, treated = adopters who set a budget within
 \code{sample.onboarding_intent$max_lag_days} (default 7) of their first onboarding;
