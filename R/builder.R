@@ -1,0 +1,378 @@
+# builder.R -------------------------------------------------------------------
+# Building a specification from plain choices (as the interface run_app() does), and writing the R code that recreates it.
+#
+#   design_presets()       the comparisons the package implements, in words
+#   spec_from_design()     the default specification of one of them
+#   first_level_formula()  post.f_X from three choices: held-out term, trend, treatment column; first_level_parse() is the inverse
+#   moderator_formula()    post.f_Z from a vector of terms; moderator_terms() is the inverse
+#   outcome_families()     table families for a set of outcomes
+#   spec_apply()           lay choices over a base specification, touching only what differs
+#   spec_diff()            the fields in which two specifications differ
+#   spec_compare()         the fields in which several runs differ, side by side
+#   spec_code()            R code that recreates a specification and runs it
+#   variable_catalogue()   the series and moderators known from the registered runs, or from a scan of a run's panel
+
+#' The designs the package implements
+#'
+#' One row per comparison: who is treated, who donates, and what the design needs from the panel. `design` is what
+#' [spec_from_design()] takes.
+#' @return data.table: design, label, treated, donors, needs.
+#' @export
+design_presets <- function() {
+  d <- list(
+    c("two_launch", "Pilot adopters vs public-launch adopters (two-launch)", "first budget in the pilot period",
+      "customers whose first budget came after the public launch; they could not set one before it", "post weeks from the public launch on are masked"),
+    c("later_adopters", "Public adopters vs later adopters", "first budget in the H weeks after the public launch",
+      "customers who adopt after each treated customer's own post window", "nothing beyond the adopter panel"),
+    c("later_adopters_masked", "Public adopters vs late adopters, masked", "first budget after the public launch, with enough post weeks before launch + H",
+      "customers who adopt from launch + H on, as one pool for everyone", "post weeks from launch + H on are masked (budgetsc >= 0.6.5)"),
+    c("non_onboarders", "Public adopters vs customers who never began onboarding", "first budget in the H weeks after the public launch",
+      "customers who never began onboarding (panel donor code 2)", "a panel built with the donor files"),
+    c("partial_onboarders", "Public adopters vs partial onboarders", "first budget in the H weeks after the public launch",
+      "customers who began onboarding and never set a budget (panel donor code 1)", "a panel built with the donor files"),
+    c("onboarding_intent", "Quick adopters vs partial and late onboarders (onboarding intent)", "a budget within days of first onboarding",
+      "partial onboarders and customers who set a budget long after onboarding", "onboard_wID in the panel"),
+    c("pilot_later_adopters", "Pilot adopters vs later pilot adopters", "first budget in the H weeks after the first pilot adoption",
+      "pilot customers who adopt after each treated customer's own post window", "nothing beyond the adopter panel"),
+    c("placebo_shift", "Placebo: adoption dates moved earlier", "public adopters, with their first budget moved H + 1 weeks earlier",
+      "as in the later-adopters design", "enough pre weeks before the moved date"),
+    c("placebo_never", "Placebo: never-onboarders with pseudo adoption dates", "customers who never began onboarding, given adoption dates drawn from the adopters'",
+      "the other never-onboarders", "a panel built with the donor files"))
+  data.table::rbindlist(lapply(d, function(x) data.table::data.table(design = x[1], label = x[2], treated = x[3], donors = x[4], needs = x[5])))
+}
+
+#' The default specification of a design
+#'
+#' @param design A `design` of [design_presets()].
+#' @param band Half-width, in weeks, of the donor band of the two-launch and onboarding-intent designs; `NULL` for none.
+#' @param min_post Minimum number of unmasked post weeks of a treated customer (two-launch, masked later adopters).
+#' @param max_lag_days,late_min_days Onboarding-intent design; see [spec_onboarding_intent()].
+#' @return A `bsc_spec`. Its attribute `"code"` holds the R expression that creates it.
+#' @export
+spec_from_design <- function(design, band = 2L, min_post = 8L, max_lag_days = 7L, late_min_days = 56L) {
+  i <- function(v) if (is.null(v) || is.na(v)) "NULL" else paste0(as.integer(v), "L")
+  band <- if (is.null(band) || is.na(band)) NULL else as.integer(band)
+  code <- switch(design,
+    two_launch = sprintf("spec_two_launch(band = %s, min_post = %s)", i(band), i(min_post)),
+    later_adopters = "spec_main()",
+    later_adopters_masked = sprintf("spec_main(\"sample.later_adopters\" = list(mask = TRUE, min_post = %s))", i(min_post)),
+    non_onboarders = "spec_main(\"sample.design\" = \"non_onboarders\", \"sc.donor_eligibility\" = \"global\")",
+    partial_onboarders = "spec_main(\"sample.design\" = \"partial_onboarders\", \"sc.donor_eligibility\" = \"global\")",
+    onboarding_intent = sprintf("spec_onboarding_intent(band = %s, max_lag_days = %s, late_min_days = %s)", i(band), i(max_lag_days), i(late_min_days)),
+    pilot_later_adopters = "spec_pilot()",
+    placebo_shift = "spec_placebo_shift(spec_main())",
+    placebo_never = "spec_placebo_never(spec_main())",
+    stop("unknown design '", design, "'; see design_presets()", call. = FALSE))
+  s <- eval(parse(text = code), envir = environment(spec_default))
+  attr(s, "code") <- code
+  s
+}
+
+#' The first-level (gap) regression from plain choices
+#'
+#' `first_level_formula()` writes `post.f_X` for the gap-based Stage 2 ([post_backend_gap()]):
+#' * `trend = "none"`: `~ 1 + budgetdummy`, the gap before and after;
+#' * `"post_c"`: adds `post_tau_c`, a trend that is active from adoption on and centred, so that the coefficient on the
+#'   treatment remains the average post effect;
+#' * `"post"`: adds `post_tau`, the same uncentred: the coefficient on the treatment is the effect in the adoption week;
+#' * `"split"`: `pre_tau_c`, `heldout_tau_c` and `post_tau_c`: one slope in each segment, each centred;
+#' * `"two_sided"`: `tau`, one trend through all weeks: the coefficient on the treatment is the jump at adoption.
+#'
+#' `heldout = TRUE` adds `heldout_block`, the shift of the gap in the held-out weeks. `first_level_parse()` reads a
+#' formula back into these choices; a formula it cannot express (post windows, another treatment column) has `custom = TRUE`.
+#' @param heldout Logical; include the held-out shift (and, with `trend = "split"`, the held-out slope).
+#' @param trend One of `"none"`, `"post_c"`, `"post"`, `"split"`, `"two_sided"`.
+#' @param f_X A `post.f_X` string or formula, or `NULL` (the default regression).
+#' @return `first_level_formula()`: a string. `first_level_parse()`: list(heldout, trend, custom, terms).
+#' @export
+first_level_formula <- function(heldout = FALSE, trend = c("none", "post_c", "post", "split", "two_sided")) {
+  trend <- match.arg(trend); h <- isTRUE(heldout)
+  rhs <- switch(trend,
+    none = c(if (h) "heldout_block", "budgetdummy"),
+    post_c = c(if (h) "heldout_block", "budgetdummy", "post_tau_c"),
+    post = c(if (h) "heldout_block", "budgetdummy", "post_tau"),
+    split = c("pre_tau_c", if (h) c("heldout_block", "heldout_tau_c"), "budgetdummy", "post_tau_c"),
+    two_sided = c("tau", if (h) "heldout_block", "budgetdummy"))
+  paste("~ 1 +", paste(rhs, collapse = " + "))
+}
+
+.fx_terms <- function(f_X) {
+  if (is.null(f_X) || (is.character(f_X) && !nzchar(trimws(f_X)))) return(list(terms = "budgetdummy", intercept = TRUE))
+  f <- tryCatch(if (inherits(f_X, "formula")) f_X else stats::as.formula(as.character(f_X)), error = function(e) NULL)
+  if (is.null(f)) return(NULL)
+  if (length(f) == 3L) f <- f[-2L]
+  tt <- stats::terms(f); list(terms = attr(tt, "term.labels"), intercept = attr(tt, "intercept") == 1L)
+}
+
+#' @rdname first_level_formula
+#' @export
+first_level_parse <- function(f_X) {
+  x <- .fx_terms(f_X); if (is.null(x)) return(list(heldout = FALSE, trend = "none", custom = TRUE, terms = character(0)))
+  tm <- x$terms; h <- "heldout_block" %in% tm
+  for (tr in c("none", "post_c", "post", "split", "two_sided")) {
+    if (x$intercept && setequal(tm, .fx_terms(first_level_formula(h, tr))$terms)) return(list(heldout = h, trend = tr, custom = FALSE, terms = tm))
+  }
+  list(heldout = h, trend = if ("tau" %in% tm) "two_sided" else if (any(c("pre_tau_c", "heldout_tau_c") %in% tm)) "split" else if ("post_tau_c" %in% tm) "post_c" else if ("post_tau" %in% tm) "post" else "none",
+       custom = TRUE, terms = tm)
+}
+
+#' The second-level (moderator) formula from its terms, and back
+#'
+#' `moderator_formula(c("age", "factor(frequency)"))` gives `"budgetdummy ~ age + factor(frequency)"`; no terms give an
+#' intercept-only second level, `"budgetdummy ~ 1"`. `moderator_terms()` returns the terms of a `post.f_Z`.
+#' @param terms Character vector of terms as they would be typed in a formula.
+#' @param tr_col The treatment column whose coefficient is moderated.
+#' @param f_Z A `post.f_Z` string.
+#' @return A string, or a character vector of terms.
+#' @export
+moderator_formula <- function(terms = character(0), tr_col = "budgetdummy") {
+  terms <- trimws(terms); terms <- unique(terms[nzchar(terms)])
+  paste(tr_col, "~", if (length(terms)) paste(terms, collapse = " + ") else "1")
+}
+
+#' @rdname moderator_formula
+#' @export
+moderator_terms <- function(f_Z) {
+  if (is.null(f_Z)) return(character(0))
+  f <- tryCatch(stats::as.formula(f_Z), error = function(e) NULL); if (is.null(f)) return(character(0))
+  attr(stats::terms(f), "term.labels")
+}
+
+#' Table families for a set of outcomes
+#'
+#' Sorts outcomes into the families used for the tables and for the false-discovery adjustment of the moderator table
+#' ([summarise_run()]): `fwb` (arrears, liquidity deficit, income share), `engagement` (sign-ins and activity counts),
+#' `shares` (wallet shares), `controls` (income, loan payments, the negative-control series) and `levels` (spending).
+#' Outcomes that already sit in a family of `base` stay there.
+#' @param outcomes Character vector.
+#' @param base Optional named list of families to start from (a spec's `tables$families`).
+#' @return Named list of character vectors, empty families dropped.
+#' @export
+outcome_families <- function(outcomes, base = NULL) {
+  fam <- lapply(base %||% list(), function(v) intersect(as.character(unlist(v)), outcomes)); left <- setdiff(outcomes, unlist(fam))
+  rule <- function(o) if (grepl("^(numarrears|lengtharrears|liquidity_deficit|liquidity_buffer|income_share|net_cashflow|cf_vol)", o)) "fwb" else
+    if (o %in% c("weekly_signins", "total_transactions", "total_irs_transactions", "total_categories", "daily_avg_transactions")) "engagement" else
+    if (grepl("^walletshare_", o)) "shares" else if (o %in% c("weekly_income", "monthly_loan_payment_w", "amt_negctrl", "amt_cash", "weekly_balance")) "controls" else
+    if (grepl("^(total_spend|Spend|spend_|amt_|irs_spend_|avg_transaction)", o)) "levels" else "other"
+  for (o in left) { k <- rule(o); fam[[k]] <- c(fam[[k]], o) }
+  fam <- fam[lengths(fam) > 0L]
+  lapply(fam, function(v) outcomes[outcomes %in% v])
+}
+
+#' Lay choices over a base specification
+#'
+#' Sets in `base` only the fields whose chosen value differs from what `base` already has, so that choices equal to the
+#' base give back the base (and its run id) and fields the choices do not mention are kept. Formulas are compared by
+#' their terms, sets of series by their members.
+#'
+#' With `x$sc_from` (a run id) the new run reuses that run's twins: the data, sample and Stage 1 fields of `base` are kept
+#' as they are and only the Stage 2 choices apply ([run_reuse_sc()] requires those sections to be identical). With
+#' `x$sc_from = FALSE` any `sc.from` of the base is removed, so the run fits its own twins.
+#' @param base A `bsc_spec`.
+#' @param x Named list of choices; any element may be absent. Stage 1: `panel_file`, `n_lags`, `n_leads`, `match_end`
+#'   (held-out weeks), `match_outcomes`, `holdout_outcomes`, `band`, `min_post`, `min_eligible_donors`, `max_donors`,
+#'   `solver`, `lambda`, `augment` (`"none"` or `"ridge"`), `augment_lambda` (`NA` = tuned), `filters` (list). Stage 2:
+#'   `outcomes`, `f_X`, `f_Z`, `tr_col`, `heldout_weeks` (`NULL` = as matched), `backend`, `n_iter`, `burn_in`, `seed`.
+#'   Also `name`, `notes`, `sc_from`.
+#' @return The validated `bsc_spec`.
+#' @export
+spec_apply <- function(base, x) {
+  s <- unclass(base); attr(s, "code") <- NULL
+  getp <- function(path) .get_dotted(s, path); setp <- function(path, value) s <<- .set_dotted(s, path, value)
+  differs <- function(a, b) !isTRUE(all.equal(.canonicalise(a), .canonicalise(b), check.attributes = FALSE))
+  put <- function(path, value) if (!is.null(value) && differs(getp(path), value)) setp(path, value)
+  int <- function(v) if (is.null(v) || !length(v) || is.na(v)) NULL else as.integer(v)
+  num <- function(v) if (is.null(v) || !length(v) || is.na(v)) NULL else as.numeric(v)
+  if (!is.null(x$name) && nzchar(x$name)) s$name <- x$name
+  if (!is.null(x$notes)) s$notes <- x$notes
+  reuse <- is.character(x$sc_from) && length(x$sc_from) == 1L && nzchar(x$sc_from)
+  if (reuse) setp("sc.from", x$sc_from) else {
+    if (isFALSE(x$sc_from) && !is.null(s$sc$from)) setp("sc.from", NULL)
+    put("data.panel_file", x$panel_file)
+    put("sample.n_lags", int(x$n_lags)); put("sample.n_leads", int(x$n_leads)); put("sc.match_end", int(x$match_end))
+    if (!is.null(x$match_outcomes) && !setequal(x$match_outcomes, s$sc$match_outcomes)) setp("sc.match_outcomes", as.character(x$match_outcomes))
+    if (!is.null(s$sc$screen_outcome) && !s$sc$screen_outcome %in% s$sc$match_outcomes && length(s$sc$match_outcomes))
+      setp("sc.screen_outcome", if ("total_spend" %in% s$sc$match_outcomes) "total_spend" else s$sc$match_outcomes[1])
+    if (!is.null(x$holdout_outcomes) && !setequal(x$holdout_outcomes, s$sc$holdout_outcomes)) setp("sc.holdout_outcomes", as.character(x$holdout_outcomes))
+    design <- s$sample$design
+    if ("band" %in% names(x) && design %in% c("two_launch", "onboarding_intent")) {
+      b <- int(x$band); if (differs(s$sc$donor_band, b)) setp("sc.donor_band", b)
+      if (is.null(b) && !is.null(s$sc$donor_band_on)) setp("sc.donor_band_on", NULL)
+    }
+    if (!is.null(int(x$min_post))) {
+      if (identical(design, "two_launch")) put("sample.two_launch.min_post", int(x$min_post))
+      if (identical(design, "later_adopters") && isTRUE(s$sample$later_adopters$mask)) put("sample.later_adopters.min_post", int(x$min_post))
+    }
+    put("sc.min_eligible_donors", int(x$min_eligible_donors)); put("sc.max_donors", int(x$max_donors))
+    put("sc.solver", x$solver); put("sc.lambda", num(x$lambda))
+    if (!is.null(x$augment)) {
+      if (identical(x$augment, "none")) { if (!is.null(s$sc$augment) && !identical(s$sc$augment, "none")) setp("sc.augment", NULL); if (!is.null(s$sc$augment_lambda)) setp("sc.augment_lambda", NULL) }
+      else { put("sc.augment", x$augment); al <- num(x$augment_lambda); if (differs(s$sc$augment_lambda, al)) setp("sc.augment_lambda", al) }
+    }
+    for (k in names(x$filters)) put(paste0("sample.filters.", k), x$filters[[k]])
+  }
+  if (!is.null(x$outcomes) && !setequal(x$outcomes, s$post$outcomes)) {
+    setp("post.outcomes", as.character(x$outcomes)); s$tables$families <- outcome_families(as.character(x$outcomes), s$tables$families)
+  }
+  if (!is.null(x$f_X)) { a <- .fx_terms(s$post$f_X); b <- .fx_terms(x$f_X)
+    if (is.null(b) || is.null(a) || !setequal(a$terms, b$terms) || !identical(a$intercept, b$intercept)) setp("post.f_X", as.character(x$f_X)) }
+  if (!is.null(x$f_Z)) { ta <- tryCatch(stats::terms(stats::as.formula(s$post$f_Z)), error = function(e) NULL); tb <- tryCatch(stats::terms(stats::as.formula(x$f_Z)), error = function(e) NULL)
+    same <- !is.null(ta) && !is.null(tb) && setequal(attr(ta, "term.labels"), attr(tb, "term.labels")) && identical(all.vars(ta[[2L]]), all.vars(tb[[2L]]))
+    if (!same) setp("post.f_Z", as.character(x$f_Z)) }
+  if (!is.null(x$tr_col) && nzchar(x$tr_col) && !identical(s$post$tr_col %||% "budgetdummy", x$tr_col)) setp("post.tr_col", x$tr_col)
+  me <- as.integer(s$sc$match_end %||% 0L); target <- int(x$heldout_weeks) %||% me
+  if (!identical(as.integer(s$post$heldout_weeks %||% me), target)) setp("post.heldout_weeks", target)
+  put("post.backend", x$backend); put("post.gibbs.n_iter", int(x$n_iter)); put("post.gibbs.burn_in", int(x$burn_in)); put("post.gibbs.seed", int(x$seed))
+  class(s) <- c("bsc_spec", "list")
+  spec_validate(s)
+}
+
+# Leaves of a nested spec as a flat list keyed by dotted path. A named list is walked into unless one of its names holds a dot.
+.spec_leaves <- function(x, prefix = "") {
+  out <- list()
+  for (nm in names(x)) {
+    v <- x[[nm]]; path <- if (nzchar(prefix)) paste0(prefix, ".", nm) else nm
+    walk <- is.list(v) && length(v) && !is.null(names(v)) && all(nzchar(names(v))) && !any(grepl(".", names(v), fixed = TRUE))
+    if (walk) out <- c(out, .spec_leaves(v, path)) else out[path] <- list(v)
+  }
+  out
+}
+
+#' The fields in which two specifications differ
+#'
+#' @param from,to Two `bsc_spec`.
+#' @param ignore Top-level fields to leave out; by default the name and the notes, which are not part of the run id.
+#' @return Named list keyed by dotted path with the value in `to` (`NULL` where `to` has no such field), in the form
+#'   [spec_modify()] takes: `do.call(spec_modify, c(list(from), spec_diff(from, to)))` has the run id of `to`.
+#' @export
+spec_diff <- function(from, to, ignore = c("name", "notes")) {
+  a <- .spec_leaves(unclass(from)[setdiff(names(from), ignore)]); b <- .spec_leaves(unclass(to)[setdiff(names(to), ignore)])
+  out <- list()
+  for (p in union(names(b), names(a))) {
+    va <- a[[p]]; vb <- b[[p]]
+    if (!isTRUE(all.equal(.canonicalise(va), .canonicalise(vb), check.attributes = FALSE))) out[p] <- list(vb)
+  }
+  ## a field that is a leaf on one side and a list on the other: set the parent as a whole
+  par <- function(p) sub("\\.[^.]*$", "", p)
+  for (p in names(out)) if (grepl(".", p, fixed = TRUE) && (par(p) %in% names(a) || par(p) %in% names(b))) { out[par(p)] <- list(.get_dotted(unclass(to), par(p))); out[[p]] <- NULL }
+  out
+}
+
+#' How several specifications differ
+#'
+#' The fields in which the given runs' specifications are not all the same, one row per field and one column per run.
+#' Long vectors are shown by their length and first members. The name and the notes are left out.
+#' @param runs Run ids or names (or a named list of `bsc_spec`).
+#' @param root Project root.
+#' @param max_chars Longest text shown in a cell.
+#' @return data.table with the column `field` and one column per run; no rows when the specifications are identical.
+#' @export
+spec_compare <- function(runs, root = NULL, max_chars = 90L) {
+  specs <- if (is.list(runs) && !inherits(runs, "bsc_run")) runs else { rl <- lapply(runs, .as_run, root = root); stats::setNames(lapply(rl, `[[`, "spec"), make.unique(vapply(rl, `[[`, "", "name"))) }
+  lv <- lapply(specs, function(sp) .spec_leaves(unclass(sp)[setdiff(names(sp), c("name", "notes"))]))
+  fields <- unique(unlist(lapply(lv, names), use.names = FALSE))
+  show <- function(v) { if (is.null(v) || !length(v)) return("(not set)")
+    if (is.list(v)) v <- unlist(lapply(seq_along(v), function(i) paste0(names(v)[i], if (!is.null(names(v))) "=", paste(v[[i]], collapse = ","))))
+    txt <- paste(v, collapse = ", "); if (length(v) > 4L) txt <- sprintf("%d: %s", length(v), txt)
+    if (nchar(txt) > max_chars) paste0(substr(txt, 1L, max_chars - 3L), "...") else txt }
+  differ <- vapply(fields, function(f) length(unique(lapply(lv, function(l) .canonicalise(l[[f]])))) > 1L, TRUE)
+  out <- data.table::data.table(field = fields[differ])
+  for (nm in names(specs)) data.table::set(out, j = nm, value = vapply(fields[differ], function(f) show(lv[[nm]][[f]]), ""))
+  out[]
+}
+
+.dep <- function(v) {
+  if (is.null(v)) return("NULL")
+  if (is.character(v) && length(v) > 4L) {
+    q <- paste0("\"", v, "\""); lines <- vapply(split(q, ceiling(seq_along(q) / 5)), paste, "", collapse = ", ")
+    return(paste0("c(", paste(lines, collapse = ",\n      "), ")"))
+  }
+  if (is.list(v)) return(paste0("list(", paste(sprintf("%s%s", if (is.null(names(v))) "" else paste0(names(v), " = "), vapply(v, .dep, "")), collapse = ", "), ")"))
+  if (is.numeric(v) && all(is.finite(v)) && all(v == round(v)) && all(abs(v) < 1e9)) v <- as.integer(v)
+  paste(deparse(v, width.cutoff = 500L), collapse = " ")
+}
+
+#' R code that recreates a specification and runs it
+#'
+#' Writes the specification as its base (a design helper, or the specification of a registered run) followed by one
+#' [spec_modify()] call that holds the fields that differ, then the registration and the worker call. Running the code
+#' gives the same run id.
+#' @param spec The `bsc_spec` to write.
+#' @param base The specification it was derived from; default the package default, [spec_default()].
+#' @param base_code The R expression that creates `base`; default taken from its `"code"` attribute (see
+#'   [spec_from_design()]), else `"spec_default()"`. For a registered run use `'run_load("<id>", root)$spec'`. A trailing
+#'   `# comment` is kept as a comment.
+#' @param root Project root written into the code.
+#' @param stages Stages for the [serve_runs()] line.
+#' @return A string of R code.
+#' @export
+spec_code <- function(spec, base = NULL, base_code = NULL, root = NULL, stages = c("sc", "post")) {
+  if (is.null(base)) { base <- spec_default(); base_code <- base_code %||% "spec_default()" }
+  base_code <- base_code %||% attr(base, "code") %||% "spec_default()"
+  d <- spec_diff(base, spec)
+  mods <- c(list(name = spec$name), if (nzchar(spec$notes %||% "") && !identical(spec$notes, base$notes)) list(notes = spec$notes), d)
+  args <- paste(sprintf("  \"%s\" = %s", names(mods), vapply(mods, .dep, "")), collapse = ",\n")
+  id <- tryCatch(spec_id(spec), error = function(e) "?")
+  paste0(
+    "library(budgetsc)\n",
+    "root <- \"", bsc_root(root), "\"; Sys.setenv(BUDGETSC_ROOT = root)\n\n",
+    "spec <- spec_modify(\n  ", sub("\\s+#.*$", "", base_code), ",", if (grepl("\\s#", base_code)) paste0("    ", trimws(regmatches(base_code, regexpr("#.*$", base_code)))), "\n", args, ")\n",
+    "run <- run_register(spec, root)                      # run id ", id, "\n\n",
+    "## Fit and summarise: start this in a background job or a terminal. Several workers can serve the same runs.\n",
+    "serve_runs(run$id, root = root, stages = ", .dep(stages), ")\n")
+}
+
+# ---- what can be chosen --------------------------------------------------------------------------------------------
+
+.ID_COLUMNS <- c("customer_id", "wID", "week_start", "tdate", "budgetdummy", "donor", "treat_wID", "real_onset_date", "minBudgetDate", "onboarddate",
+                 "official_launch", "onboard_wID", "onboard_lag_days")
+
+#' Series and moderators that can be chosen
+#'
+#' Without `scan`: what the registered runs have used, plus the package's own matching sets. That is immediate and needs
+#' no panel. With `scan` (a run id or name whose Stage 1 has started): the columns of that run's `panel.rds`, sorted into
+#' weekly series (numeric, varying within customer: candidates for matching and outcomes) and customer-level columns
+#' (candidates for moderators). The scan reads the panel once and is stored under the run's `cache/` directory.
+#' @param root Project root.
+#' @param scan Optional run id or name.
+#' @return list: `series`, `moderators` (terms as typed in formulas), `match_sets` (named list of matching sets),
+#'   `moderator_sets` (data.table: f_Z, terms, runs, example run), `columns` (data.table name, kind; `NULL` without `scan`).
+#' @export
+variable_catalogue <- function(root = NULL, scan = NULL) {
+  reg <- registry_read(root)
+  specs <- lapply(reg$run_id, function(id) tryCatch(readRDS(file.path(runs_root(root), id, "spec.rds")), error = function(e) NULL))
+  names(specs) <- reg$name; specs <- specs[!vapply(specs, is.null, TRUE)]
+  series <- unique(c(unlist(lapply(specs, function(s) c(s$sc$match_outcomes, s$sc$holdout_outcomes, s$post$outcomes)), use.names = FALSE),
+                     match_outcomes_wide(), match_outcomes_lean(), "weekly_income", "monthly_loan_payment_w"))
+  fz <- vapply(specs, function(s) s$post$f_Z %||% NA_character_, ""); fz <- fz[!is.na(fz)]
+  mods <- unique(unlist(lapply(unique(fz), moderator_terms), use.names = FALSE))
+  tkey <- vapply(fz, function(f) paste(sort(moderator_terms(f)), collapse = " + "), "")
+  msets <- if (length(fz)) data.table::data.table(f_Z = fz, tkey = tkey, run = names(fz))[, .(f_Z = f_Z[1], terms = length(moderator_terms(f_Z[1])), runs = .N, example_run = run[.N]), by = tkey][order(-runs)][, tkey := NULL][] else
+    data.table::data.table(f_Z = character(0), terms = integer(0), runs = integer(0), example_run = character(0))
+  sets <- list(`wide (27 series)` = match_outcomes_wide(), `lean (5 series)` = match_outcomes_lean())
+  used <- unique(lapply(specs, function(s) s$sc$match_outcomes)); used <- used[lengths(used) > 0L]
+  for (u in used) if (!any(vapply(sets, function(v) setequal(v, u), TRUE))) {
+    ex <- names(specs)[which(vapply(specs, function(s) setequal(s$sc$match_outcomes, u), TRUE))[1]]
+    sets[[sprintf("as in %s (%d series)", ex, length(u))]] <- u
+  }
+  cols <- NULL
+  if (!is.null(scan)) {
+    run <- .as_run(scan, root); pf <- file.path(run$dir, "panel.rds")
+    if (!file.exists(pf)) stop("run ", run$name, " has no panel.rds to scan (its Stage 1 has not started).", call. = FALSE)
+    cols <- .cached(run$dir, "columns", .stamp(pf), TRUE, function() {
+      P <- data.table::as.data.table(readRDS(pf)); ids <- unique(P$customer_id); ids <- ids[unique(round(seq(1, length(ids), length.out = min(300L, length(ids)))))]
+      S <- P[customer_id %in% ids]
+      kind <- vapply(names(S), function(v) { z <- S[[v]]
+        if (v %in% .ID_COLUMNS) return("id or date")
+        if (!is.numeric(z) && !is.logical(z)) return(if (inherits(z, c("Date", "POSIXct"))) "id or date" else "customer-level (categorical)")
+        vary <- S[, .(d = { u <- get(v); u <- u[is.finite(u)]; length(u) > 1L && any(u != u[1]) }), by = customer_id]$d
+        if (mean(vary) > 0.02) "weekly series" else "customer-level (numeric)" }, "")
+      data.table::data.table(name = names(S), kind = unname(kind))
+    })
+    series <- unique(c(cols$name[cols$kind == "weekly series"], intersect(series, cols$name)))
+    mods <- unique(c(mods, cols$name[startsWith(cols$kind, "customer-level")]))
+  }
+  list(series = series, moderators = mods, match_sets = sets, moderator_sets = msets, columns = cols)
+}
+
+utils::globalVariables(c("f_Z", "run", "runs", "tkey", "d"))

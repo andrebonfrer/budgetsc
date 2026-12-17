@@ -1,3 +1,35 @@
+# budgetsc 0.7.0
+
+A Shiny interface to the whole workflow, and the functions behind it. Existing specs, run ids and results are unchanged;
+`shiny` is a suggested package, so machines that only run workers do not need it.
+
+* **`run_app(root)`** starts the interface on this machine (loopback address `127.0.0.1` by default; from RStudio it opens in
+  the viewer). Tabs: *Runs* (status of every registered run, the settings in which chosen runs differ, R code that recreates
+  a run), *Specify* (build a model from a design or from a registered run: comparison group, pre-weeks, held-out weeks,
+  matching series, outcomes, first-level regression, moderators; validated as you go and shown as R code), *Run* (start, watch
+  and stop background workers; jobs and failures), *Headline*, *Moderators* (gamma tables), *Diagnostics* and *Figures*.
+  Tables and figures are saved under `<root>/Revision/app`; nothing is downloaded through the browser.
+* **Building specifications**: `design_presets()`, `spec_from_design()`, `first_level_formula()` / `first_level_parse()`,
+  `moderator_formula()` / `moderator_terms()`, `outcome_families()`, `spec_apply()` (lay choices over a base spec, touching
+  only what differs), `spec_diff()`, `spec_compare()`, `spec_code()` (R code that recreates a spec and has the same run id)
+  and `variable_catalogue()`.
+* **Background workers**: `serve_runs()` works through the given runs until they are finished (waiting while another
+  worker holds Stage 1, then summarising), `worker_launch()` starts such processes detached from the session,
+  `worker_list()`, `worker_log()`, `worker_stop()` (which releases the jobs the worker held) and `worker_command()`.
+  Records and logs are under `<root>/Runs/_workers/`.
+* **Reading results** (what the scripts `headline_compare.R` and `bayes_results.R` computed, now in the package):
+  `headline_table()` and `headline_layout()` (posterior mean and median effect, held-out shift, effect net of it, and the
+  model-free mean, median and held-out gap with bootstrap intervals), `bayes_tables()` (population coefficients,
+  hyperparameters, moderators, profiles, adopters, sampler checks, per-adopter effects, trace), `gamma_layout()`,
+  `gap_matrix()`, `model_free_effects()`, `gap_path()` (average gap by event week with the fitted first-level path),
+  `fit_quality()` (matching error relative to each series' level, held-out test), `weight_summary()` and `runs_overview()`.
+  All of them apply the design's post-week mask (two-launch, masked later adopters). With `cache = TRUE` the expensive
+  pieces are stored under `<run dir>/cache/` and reused while the files they came from are unchanged. The bootstrap of
+  `headline_table()` is seeded per run and outcome, so its intervals can differ in the last digit from the script's.
+* `job_reset_failed()` returned an error when the run had no failed job; it now returns nothing.
+* **Figures** in base graphics: `plot_gap_path()`, `plot_effects()`, `plot_moderators()`, `plot_headline()`,
+  `plot_adoption()`, `plot_design()`, `plot_weights()`, `plot_trace()`, and `save_figure()` for PNG or PDF.
+
 # budgetsc 0.6.5
 
 * **Masked later-adopters design.** `sample.design = "later_adopters"` with

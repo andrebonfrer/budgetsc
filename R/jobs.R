@@ -202,6 +202,7 @@ job_reset_failed <- function(run, jobs = NULL) {
   jt <- rbind(job_table(run, "sc"), job_table(run, "post"))
   jt <- jt[state == "failed"]
   if (!is.null(jobs)) jt <- jt[job %in% jobs]
+  if (!nrow(jt)) return(invisible(character(0)))                     # nothing failed: mapply() over nothing returns a list, not paths
   files <- mapply(function(st, j) .job_failed_file(run, st, j), jt$stage, jt$job)
   files <- files[file.exists(files)]
   unlink(files)
