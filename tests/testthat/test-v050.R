@@ -166,3 +166,11 @@ test_that("0.6.4: segment trends are accepted and cannot be combined with tau", 
   expect_silent(spec_validate(spec_modify(s, "post.f_X" = "~ 1 + pre_tau_c + heldout_block + heldout_tau_c + budgetdummy + post_tau_c")))
   expect_error(spec_validate(spec_modify(s, "post.f_X" = "~ 1 + tau + heldout_tau_c + budgetdummy")), "cannot be combined")
 })
+
+test_that("0.6.5: masked later-adopters spec validates and masks from launch + H", {
+  s <- spec_main("sample.later_adopters" = list(mask = TRUE, min_post = 8L))
+  expect_silent(spec_validate(s))
+  tl <- bsc_timeline()
+  expect_equal(budgetsc:::.mask_wID(s), first_week_on_or_after(tl$events$public_launch, tl$origin) + as.integer(s$sample$n_leads))
+  expect_true(is.na(budgetsc:::.mask_wID(spec_main())))
+})

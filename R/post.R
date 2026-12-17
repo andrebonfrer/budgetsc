@@ -198,11 +198,11 @@ post_backend_gap <- function(p, scfit, outcome, spec, lock = NULL) {
   win <- spec$post$windows %||% list(win_0_7 = c(0L, 7L), win_8_20 = c(8L, 20L), win_21_40 = c(21L, 40L))
   for (nm in names(win)) dta[, (nm) := as.integer(tau >= win[[nm]][1] & tau <= win[[nm]][2])]
   ## two-launch design: treated post weeks on or after the public launch are not used (the donors gain access then)
-  if (identical(spec$sample$design, "two_launch")) {
-    mask <- .mask_wID(spec)
+  mask <- .mask_wID(spec)
+  if (is.finite(mask)) {
     n0 <- nrow(dta); dta <- dta[!(tau >= 0L & wID_cal >= mask)]
     if (!is.null(lock)) lock_heartbeat(lock)
-    message(sprintf("two_launch: %d treated post weeks on/after the public launch (wID %d) masked", n0 - nrow(dta), mask))
+    message(sprintf("%s: %d treated post weeks on/after wID %d masked (the donors can adopt from then on)", spec$sample$design, n0 - nrow(dta), mask))
     ## Masking leaves units with different last weeks. The moderator matrix (here and in prepare_data_general()) is read from each
     ## unit's row in the LAST week of the time index, so re-index time to END at the same value for every unit: each unit's last
     ## retained week becomes L + H + 1. The index is only a row label for Stage 2 (event time enters through `tau`).
@@ -312,10 +312,17 @@ job_fun_default <- function() function(run, job, lock) {
   stats::reformulate(c(if (int) "1" else "0", rhs), response = outcome)
 }
 
-# First masked calendar week for the two-launch design: the public launch (from the timeline).
+# First masked calendar week, NA when the design masks nothing. Two-launch: the public launch (from the timeline). Later adopters of
+# the public cohort with sample.later_adopters$mask: the week the donors start adopting, public launch + H (define_sample()'s
+# truncate_wID, written to window$mask_wID).
 .mask_wID <- function(spec) {
-  tl <- bsc_timeline()
-  first_week_on_or_after(tl$events$public_launch, tl$origin)
+  tl <- bsc_timeline(); pub <- first_week_on_or_after(tl$events$public_launch, tl$origin)
+  if (identical(spec$sample$design, "two_launch")) return(pub)
+  if (identical(spec$sample$design, "later_adopters") && isTRUE(spec$sample$later_adopters$mask)) {
+    if (!identical(spec$sample$cohort, "public")) stop("sample.later_adopters$mask is implemented for the public cohort only", call. = FALSE)
+    return(as.integer(pub + as.integer(spec$sample$n_leads)))
+  }
+  NA_integer_
 }
 
 utils::globalVariables(c("customer_id", "wID", "budgetdummy", "wID_cal", "heldout_block", "tau", "post_tau", "post_tau_c", "pre_tau_c", "heldout_tau_c"))

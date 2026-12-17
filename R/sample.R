@@ -21,6 +21,14 @@
 #' the relative-adoption-week band (`sc.donor_band`). Use `sample.n_lags` no larger
 #' than the weeks of data before the pilot start (timeline `n_lags_pilot`).
 #'
+#' From 0.6.5, `later_adopters` with `sample.later_adopters = list(mask = TRUE,
+#' min_post = 8)`: the donors are the setters adopting from launch + H on, used as
+#' one pool for every treated unit (`fit_sc()` codes them never-treated), and
+#' treated post weeks from launch + H on are masked in the post stage
+#' (`window$mask_wID`); treated units with fewer than `min_post` unmasked post
+#' weeks are dropped. Without it (the default) a donor must adopt after each
+#' treated unit's own post window (`sc.donor_eligibility = "per_unit"`).
+#'
 #' From 0.6.0 also `onboarding_intent` (helper [spec_onboarding_intent()]): among
 #' customers who began onboarding, treated = adopters who set a budget within
 #' `sample.onboarding_intent$max_lag_days` (default 7) of their first onboarding;
@@ -43,7 +51,7 @@
 #' @return A list of class `bsc_sample`: `ids` (customer_id, role, cohort,
 #'   treat_wID, minBudgetDate, real_onset_wID), `window` (L, H, match_end,
 #'   launch_wID, truncate_wID, launch_date, public_launch_wID, mask_wID: NA unless
-#'   `two_launch`), `funnel` (data.table of filter steps and counts), and `panel`
+#'   `two_launch` or `later_adopters` with `sample.later_adopters$mask = TRUE`), `funnel` (data.table of filter steps and counts), and `panel`
 #'   (rows for the kept customers, with `budgetdummy` and `donor` recoded for the
 #'   design).
 #' @export
@@ -131,6 +139,16 @@ define_sample <- function(p, spec) {
     x[, real_onset_date := real_minBudgetDate]            # a later adopter keeps its REAL adoption date (per-unit donor eligibility)
     x[real_minBudgetDate >= truncate_date, minBudgetDate := as.Date(NA)]   # later adopters -> donors (decided on the real date)
     x[is.na(minBudgetDate), donor := 1L]
+    if (isTRUE(s$later_adopters$mask)) {
+      ## Masked variant (0.6.5): ONE donor pool for every treated unit, the setters adopting from launch + H on, and treated post
+      ## weeks from that week on are not used (the donors start adopting then). The mirror of the two-launch design one launch later.
+      if (!identical(cohort, "public")) stop("sample.later_adopters$mask is implemented for the public cohort only", call. = FALSE)
+      mask_wID <- truncate_wID
+      min_post <- as.integer(s$later_adopters$min_post %||% 8L)
+      late <- x[donor == 0L & week_of(minBudgetDate, tl$origin) > mask_wID - min_post, unique(customer_id)]
+      x <- x[!customer_id %in% late]
+      note(sprintf("masked later adopters: treated with >= %d post weeks before wID %d", min_post, mask_wID), x$customer_id)
+    }
   } else if (design == "two_launch") {
     x[, donor := 0L]
     x[, real_onset_date := real_minBudgetDate]
