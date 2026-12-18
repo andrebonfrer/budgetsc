@@ -67,6 +67,47 @@
   ifelse(is.finite(m), paste0(.sg(m, d), " (", .sg(s, 2), ")", star), "")
 }
 .qs <- function(x) { x <- x[is.finite(x)]; if (!length(x)) return(rep(NA_real_, 3)); q <- stats::quantile(x, c(0.025, 0.975)); c(mean(x), q[[1]], q[[2]]) }
+# Which scmBayesPost made a Stage 2 result: recorded with the result from budgetsc 0.7.2 on; before that, the version installed
+# when the run was registered (provenance.rds), which is the best that is known.
+.sampler_of <- function(run, res) {
+  v <- res$fitted_with$scmBayesPost
+  if (!is.null(v) && !is.na(v)) return(list(version = as.character(v), source = "result"))
+  pv <- tryCatch(readRDS(file.path(run$dir, "provenance.rds"))$packages[["scmBayesPost"]], error = function(e) NA_character_)
+  list(version = if (is.null(pv)) NA_character_ else as.character(pv), source = "registration")
+}
+# scmBayesPost up to 0.4.9 drew the second-level coefficients with the wrong covariance (its multivariate normal generator used
+# the transpose of the Cholesky factor). A second level with one column, the intercept, is not affected.
+.SAMPLER_FIXED <- "0.4.10"
+.sampler_note <- function(run, samplers, n_cols) {
+  if (identical(run$spec$post$backend, "stub") || is.null(n_cols) || n_cols < 2L || !length(samplers)) return(NULL)
+  v <- vapply(samplers, function(x) x$version %||% NA_character_, ""); src <- vapply(samplers, function(x) x$source %||% "registration", "")
+  old <- is.na(v) | vapply(v, function(z) !is.na(z) && utils::compareVersion(z, .SAMPLER_FIXED) < 0, TRUE)
+  if (!any(old)) return(NULL)
+  some <- if (all(old) || is.null(names(samplers))) "" else paste0(" for ", paste(names(samplers)[old], collapse = ", "))
+  vv <- unique(v[old])
+  paste0("The moderator coefficients of ", run$name, some, " were drawn with scmBayesPost ", if (all(is.na(vv))) "of an unrecorded version" else paste(vv[!is.na(vv)], collapse = " and "),
+         if (any(src[old] == "registration")) " (the version installed when the run was registered)" else "", ". Versions before ", .SAMPLER_FIXED,
+         " drew them with the wrong covariance: the intervals of these coefficients and of everything computed from them (the expected effect by moderator value, ",
+         "the model reading of a persona, the share of variance explained) are not reliable, and the intervals of the effects themselves are affected too. ",
+         "Install scmBayesPost ", .SAMPLER_FIXED, " or later (it also draws these coefficients together with the adopters' effects, which lets the chain mix) ",
+         "and fit Stage 2 again: job_redo(run), then start a worker.")
+}
+
+# A chain whose draws of the average effect are strongly autocorrelated has covered only part of its posterior: its mean and
+# interval depend on where the chain happened to be. "Not mixed" here: an effective sample size below 100 and below a quarter of
+# the draws (so a short chain that mixes well is not called out). It happens when the unexplained spread of the effects (omega)
+# is small next to the uncertainty of each adopter's effect: the level of the effects then moves by about omega / sqrt(adopters)
+# per iteration.
+.not_mixed <- function(ess, draws) is.finite(ess) & is.finite(draws) & ess < 100 & ess < 0.25 * draws
+.mix_note <- function(outcome, ess, draws, run = NULL) {
+  bad <- .not_mixed(ess, draws); if (!any(bad)) return(NULL)
+  who <- paste(sprintf("%s%s (effective sample size %s of %s draws)", if (is.null(run)) "" else paste0(run[bad], ": "), outcome[bad], round(ess[bad]), .fmt_n(draws[bad])), collapse = "; ")
+  paste0("The chain did not mix for ", who, ". Its draws of the average effect are so autocorrelated that they cover only part of the posterior, so the posterior mean and interval ",
+         "depend on where the chain happened to be, and are far too narrow. Do not use the posterior results of ", if (sum(bad) == 1L) "this outcome" else "these outcomes",
+         " (effects, moderators, personas); use the model-free estimates. scmBayesPost before ", .SAMPLER_FIXED, " did this wherever omega is small next to the uncertainty of one adopter's effect: ",
+         "fitting Stage 2 again with a later version cures it (job_redo). See Diagnostics, Sampler.")
+}
+
 .ps <- function(x) { x <- x[is.finite(x)]; q <- stats::quantile(x, c(0.025, 0.975))
   list(mean = mean(x), sd = stats::sd(x), q025 = q[[1]], q975 = q[[2]], p_below_0 = mean(x < 0)) }
 .ess <- function(x) { n <- length(x); if (n < 20 || !is.finite(stats::sd(x)) || stats::sd(x) == 0) return(NA_real_)
@@ -274,7 +315,10 @@ gap_path <- function(run, outcomes = NULL, demean = TRUE, fitted = TRUE, cache =
 #' * `heldout_shift`: the average shift of the gap in the held-out weeks, when the first level has `heldout_block`;
 #' * `net_of_heldout`: effect minus held-out shift, from the joint draws;
 #' * `free_mean`, `free_median`: the mean and median across adopters of the model-free effect ([model_free_effects()]),
-#'   with bootstrap intervals from resampling adopters.
+#'   with bootstrap intervals from resampling adopters;
+#' * `effect_ess`, `draws`: the effective sample size of the draws of the average effect, and their number. Where it is
+#'   below 100 and below a quarter of the draws the chain did not mix and the posterior columns of that row are not
+#'   reliable; the table then carries an attribute `note` that names the rows.
 #'
 #' With a two-sided trend (`tau`) the effect is the jump at adoption, not the average post effect. The posterior intervals
 #' are too narrow as standard errors (weeks are treated as independent and adopters share donors); the model-free
@@ -305,7 +349,7 @@ headline_table <- function(runs, root = NULL, outcomes = NULL, boot = 1000L, see
     MF <- if (model_free) suppressWarnings(tryCatch(model_free_effects(run, outs, cache = cache), error = function(e) NULL))   # an outcome that is not in the panel has no model-free columns; the others keep theirs
     data.table::rbindlist(lapply(outs, function(o) {
       pfile <- file.path(run$dir, "post", paste0(o, ".rds"))
-      .cached(run$dir, paste0("headline_", o), paste(.stamp(pfile), boot, seed, model_free, !is.null(MF)), cache, function() {
+      .cached(run$dir, paste0("headline_", o), paste(.stamp(pfile), boot, seed, model_free, !is.null(MF), "ess"), cache, function() {
         res <- .post_read(run, o); if (is.null(res)) return(NULL)
         g <- res$gdata_light; B <- res$post$beta_samples; Xc <- g$Xcols; K <- length(Xc); J <- g$J0
         th <- B[, (seq_len(J) - 1L) * K + g$intX, drop = FALSE]
@@ -327,13 +371,15 @@ headline_table <- function(runs, root = NULL, outcomes = NULL, boot = 1000L, see
           effect_mean = em[1], effect_mean_lo = em[2], effect_mean_hi = em[3], effect_median = ed[1], effect_median_lo = ed[2], effect_median_hi = ed[3],
           heldout_shift = hs[1], heldout_lo = hs[2], heldout_hi = hs[3], net_of_heldout = nh[1], net_lo = nh[2], net_hi = nh[3],
           free_mean = fm[1], free_mean_lo = fm[2], free_mean_hi = fm[3], free_median = fd[1], free_median_lo = fd[2], free_median_hi = fd[3],
-          free_heldout = fh[1], free_heldout_lo = fh[2], free_heldout_hi = fh[3], free_adopters = nf)
+          free_heldout = fh[1], free_heldout_lo = fh[2], free_heldout_hi = fh[3], free_adopters = nf,
+          effect_ess = .ess(rowMeans(th)), draws = nrow(th))
       })
     }), fill = TRUE)
   })
   out <- data.table::rbindlist(rows, fill = TRUE)
   if (!nrow(out)) return(out)
   if (!is.null(outcomes)) out <- out[order(match(out$outcome, outcomes))]
+  note <- .mix_note(out$outcome, out$effect_ess, out$draws, run = out$run); if (!is.null(note)) attr(out, "note") <- note
   out[]
 }
 
@@ -341,7 +387,9 @@ headline_table <- function(runs, root = NULL, outcomes = NULL, boot = 1000L, see
 #'
 #' Formats [headline_table()] for reading: `"outcome"` gives one outcome with one row per run, `"run"` one run with one row
 #' per outcome, `"glance"` runs as rows and outcomes as columns with `posterior mean / posterior median / model-free mean /
-#' model-free median` in each cell. Cells are `estimate [95% interval]`; `*` marks an interval that excludes 0.
+#' model-free median` in each cell. Cells are `estimate [95% interval]`; `*` marks an interval that excludes 0. `ess` is the
+#' effective sample size of the draws of the average effect; `!` (after it, or after the posterior mean in `"glance"`)
+#' marks a chain that did not mix, whose posterior figures are not to be used.
 #' @param x Result of [headline_table()].
 #' @param layout `"outcome"`, `"run"` or `"glance"`.
 #' @param which The outcome (layout `"outcome"`) or run name (layout `"run"`) to show; default the first.
@@ -354,13 +402,15 @@ headline_layout <- function(x, layout = c("outcome", "run", "glance"), which = N
   d <- digits; ce <- function(m, lo, hi) .cell_ci(x[[m]], x[[lo]], x[[hi]], d)
   full <- data.table::data.table(outcome = x$outcome, run = x$run, design = x$design, first_level = x$first_level, twins = x$twins, sample = x$sample,
     adopters = x$adopters, effect_mean = ce("effect_mean", "effect_mean_lo", "effect_mean_hi"), effect_median = ce("effect_median", "effect_median_lo", "effect_median_hi"),
+    ess = if (is.null(x$effect_ess)) NA_character_ else ifelse(is.finite(x$effect_ess), paste0(round(x$effect_ess), ifelse(.not_mixed(x$effect_ess, x$draws), " !", "")), NA_character_),
     heldout_shift = ce("heldout_shift", "heldout_lo", "heldout_hi"), net_of_heldout = ce("net_of_heldout", "net_lo", "net_hi"),
     free_mean = ce("free_mean", "free_mean_lo", "free_mean_hi"), free_median = ce("free_median", "free_median_lo", "free_median_hi"),
     free_heldout = ce("free_heldout", "free_heldout_lo", "free_heldout_hi"))
   drop_empty <- function(t) { e <- vapply(t, function(v) all(is.na(v) | v == ""), TRUE); t[, !e, with = FALSE] }
   if (layout == "outcome") { w <- which %||% x$outcome[1]; t <- .rows(full, full$outcome == w); t[, outcome := NULL]; return(drop_empty(t)) }
   if (layout == "run") { w <- which %||% x$run[1]; t <- .rows(full, full$run == w); t[, c("run", "design", "first_level", "twins", "sample") := NULL]; return(drop_empty(t)) }
-  v <- paste0(.sg(x$effect_mean, d), ifelse(is.finite(x$effect_mean_lo) & (x$effect_mean_lo > 0 | x$effect_mean_hi < 0), "*", ""), " / ", .sg(x$effect_median, d),
+  nm <- if (is.null(x$effect_ess)) rep(FALSE, nrow(x)) else .not_mixed(x$effect_ess, x$draws)
+  v <- paste0(.sg(x$effect_mean, d), ifelse(is.finite(x$effect_mean_lo) & (x$effect_mean_lo > 0 | x$effect_mean_hi < 0), "*", ""), ifelse(nm, "!", ""), " / ", .sg(x$effect_median, d),
               " / ", .sg(x$free_mean, d), " / ", .sg(x$free_median, d))
   long <- data.table::data.table(run = x$run, first_level = x$first_level, sample = x$sample, outcome = x$outcome, v = v)
   W <- data.table::dcast(long, run + first_level + sample ~ outcome, value.var = "v", fill = "", fun.aggregate = function(z) z[1])
@@ -393,6 +443,13 @@ headline_layout <- function(x, layout = c("outcome", "run", "glance"), which = N
 #'
 #' The posterior sd of the average effect is too small as a standard error; read it beside the model-free intervals of
 #' [headline_table()].
+#'
+#' The result carries an attribute `note` (a character vector) in two cases. (1) The moderator coefficients were drawn
+#' with scmBayesPost before 0.4.10: that sampler drew them with the wrong covariance, so their intervals are not reliable
+#' until Stage 2 is fitted again ([job_redo()]). (2) The chain did not mix for an outcome: the effective sample size of
+#' the average effect is below 100 and below a quarter of the draws. Its posterior summaries then depend on where the
+#' chain happened to be and are far too narrow; this happens when omega is small next to the uncertainty of each
+#' adopter's effect.
 #' @param run A `bsc_run`, or a run id or name.
 #' @param outcomes Outcomes; default all of the run's that are finished.
 #' @param what Tables to return: any of `population`, `hyper`, `moderators`, `profiles`, `adopters`, `sampler` (the
@@ -476,13 +533,24 @@ bayes_tables <- function(run, outcomes = NULL, what = c("population", "hyper", "
     sam <- data.table::rbindlist(lapply(names(chk), function(n) data.table::data.table(outcome = o, quantity = n, draws = length(chk[[n]]), ess = .ess(chk[[n]]), split_z = .split_z(chk[[n]]))))
     sam[, flag := (is.finite(ess) & ess < 200) | (is.finite(split_z) & abs(split_z) > 2)]
     list(population = pop, hyper = data.table::rbindlist(hyp), moderators = mod, profiles = pro, adopters = ado, sampler = sam,
+         fit = list(sampler = .sampler_of(run, res), n_cols = if (is.null(G)) 0L else ncol(G)),
          units = data.table::data.table(outcome = o, customer_id = as.character(g$treated_ids), mean = um, sd = apply(td, 2, stats::sd), p_below_0 = pneg),
          trace =data.table::data.table(outcome = o, draw = seq_len(nrow(avg)), effect = avg[, k_tr], sigma = sqrt(post$sigma2_samples)))
   }
   per <- lapply(outs, function(o) .cached(run$dir, paste0("bayes_", o), .stamp(file.path(run$dir, "post", paste0(o, ".rds"))), cache, function() one(o)))
-  per <- per[!vapply(per, is.null, TRUE)]
-  bind <- function(k) { l <- lapply(per, `[[`, k); l <- l[!vapply(l, is.null, TRUE)]; if (length(l)) data.table::rbindlist(l, fill = TRUE) else NULL }
-  stats::setNames(lapply(what, bind), what)
+  names(per) <- outs; per <- per[!vapply(per, is.null, TRUE)]
+  bind <- function(k) { l <- unname(lapply(per, `[[`, k)); l <- l[!vapply(l, is.null, TRUE)]; if (length(l)) data.table::rbindlist(l, fill = TRUE) else NULL }
+  out <- stats::setNames(lapply(what, bind), what)
+  ## runs whose moderator coefficients were drawn by a sampler that has since been corrected carry a note (results stored by
+  ## budgetsc 0.7.1 have no record of the sampler: the version installed at registration is used)
+  if (length(per)) {
+    n_cols <- max(vapply(per, function(x) as.integer(x$fit$n_cols %||% (if (is.null(x$moderators)) 0L else nrow(x$moderators))), 0L))
+    note <- .sampler_note(run, lapply(per, function(x) x$fit$sampler %||% .sampler_of(run, list())), n_cols)
+    mx <- data.table::rbindlist(lapply(names(per), function(o) { sm <- per[[o]]$sampler; sm <- sm[sm$quantity == "effect", ]; if (!nrow(sm)) NULL else data.table::data.table(outcome = o, ess = sm$ess[1], draws = sm$draws[1]) }))
+    note <- c(note, if (nrow(mx)) .mix_note(mx$outcome, mx$ess, mx$draws))
+    if (length(note)) attr(out, "note") <- note
+  }
+  out
 }
 
 #' Moderator coefficients as one table
@@ -653,9 +721,11 @@ run_report <- function(runs, root = NULL, out_dir = NULL, outcomes = NULL, boot 
           "matched-week gap [95% bootstrap interval]. ", if ("heldout_shift" %in% names(t)) "heldout_shift: the gap in the held-out weeks; net_of_heldout: the effect minus that shift. " else "",
           "* = the interval excludes 0.\nThe posterior intervals are too narrow to serve as standard errors: read them beside the model-free ones.")
       show(t)
+      mn <- .mix_note(hr$outcome, hr$effect_ess, hr$draws); if (!is.null(mn)) say("\nNOTE. ", paste(strwrap(mn, 150), collapse = "\n"))
     }
     bt <- tryCatch(bayes_tables(r, o, what = c("moderators", "sampler"), cache = TRUE), error = function(e) { say("  tables of the draws not read: ", conditionMessage(e)); NULL })
     m <- bt$moderators
+    for (nt in setdiff(attr(bt, "note"), if (nrow(hr)) .mix_note(hr$outcome, hr$effect_ess, hr$draws))) say("\nNOTE. ", paste(strwrap(nt, 150), collapse = "\n"))
     if (!is.null(m) && nrow(m)) {
       say("\nModerators. Posterior mean (sd) of the second-level coefficients; * = the 95% interval excludes 0.")
       show(gamma_layout(m)); keep(gamma_layout(m), paste0(tag, "_moderators"), paste("Moderators:", r$name)); keep(m, paste0(tag, "_moderators_long"), NULL)

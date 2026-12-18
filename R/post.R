@@ -35,6 +35,23 @@
   unique(c(bad, no_row))
 }
 
+# scmBayesPost up to 0.4.9 has two faults in its sampler: it drew the second-level coefficients with the wrong covariance, and its
+# chains did not mix where omega is small next to the uncertainty of one unit's effect (also with an intercept-only second level).
+# Stage 2 is not fitted with it. options(budgetsc.old_sampler = TRUE) fits anyway, to reproduce an earlier result; the result then
+# carries the old version and is marked wherever it is read.
+.check_sampler <- function(spec, run = NULL, outcome = NULL, version = NULL) {
+  if (identical(spec$post$backend, "stub") || (is.null(version) && !requireNamespace("scmBayesPost", quietly = TRUE))) return(invisible(TRUE))
+  v <- if (is.null(version)) utils::packageVersion("scmBayesPost") else package_version(version)
+  if (v >= .SAMPLER_FIXED) return(invisible(TRUE))
+  msg <- paste0("scmBayesPost ", v, " is older than ", .SAMPLER_FIXED, ": it draws the moderator coefficients with the wrong covariance, and its chains do not mix ",
+                "where the unexplained spread of the effects is small. ")
+  if (isTRUE(getOption("budgetsc.old_sampler"))) {
+    if (!is.null(run)) bsc_log(run, "post/", outcome, ": fitted with scmBayesPost ", as.character(v), " at the user's request (budgetsc.old_sampler)")
+    warning(msg, "Fitting anyway because options(budgetsc.old_sampler = TRUE) is set.", call. = FALSE); return(invisible(FALSE))
+  }
+  stop(msg, "Install scmBayesPost ", .SAMPLER_FIXED, " or later before fitting Stage 2.", call. = FALSE)
+}
+
 #' Fit the post-estimation model for one outcome (a job)
 #'
 #' @param run A `bsc_run` with `panel.rds` and `sc_fit.rds` present.
@@ -64,11 +81,16 @@ fit_post_one <- function(run, outcome, lock = NULL, backend = NULL) {
     data.table::fwrite(data.table::data.table(customer_id = drop_ids, reason = "missing or non-finite moderator in f_Z"),
                        file.path(run$dir, "tables", "post_units_left_out.csv"))
   }
+  if (is.null(backend)) .check_sampler(spec, run, outcome)
   fun <- backend %||% switch(spec$post$backend %||% "scmbayes",
                               scmbayes = post_backend_scmbayes, scmbayes_gap = post_backend_gap, stub = post_backend_stub,
                               stop("unknown post backend"))
   if (!is.null(lock)) lock_heartbeat(lock)
   res <- fun(p, scfit, outcome, spec, lock)
+  ## which sampler made the draws: the run's provenance has the versions at registration, and Stage 2 can be redone later
+  res$fitted_with <- list(budgetsc = as.character(utils::packageVersion("budgetsc")),
+                          scmBayesPost = if (identical(spec$post$backend, "stub") || !requireNamespace("scmBayesPost", quietly = TRUE)) NA_character_ else as.character(utils::packageVersion("scmBayesPost")),
+                          at = format(Sys.time(), "%Y-%m-%d %H:%M:%S"))
   dir.create(file.path(run$dir, "post"), showWarnings = FALSE)
   if (!is.null(spec$post$thin) && spec$post$thin > 1L)
     res$post$beta_samples <- res$post$beta_samples[seq(1, nrow(res$post$beta_samples), by = spec$post$thin), , drop = FALSE]

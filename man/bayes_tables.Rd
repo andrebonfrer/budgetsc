@@ -51,4 +51,11 @@ average effect and of sigma, for a trace plot).
 \details{
 The posterior sd of the average effect is too small as a standard error; read it beside the model-free intervals of
 \code{\link[=headline_table]{headline_table()}}.
+
+The result carries an attribute \code{note} (a character vector) in two cases. (1) The moderator coefficients were drawn
+with scmBayesPost before 0.4.10: that sampler drew them with the wrong covariance, so their intervals are not reliable
+until Stage 2 is fitted again (\code{\link[=job_redo]{job_redo()}}). (2) The chain did not mix for an outcome: the effective sample size of
+the average effect is below 100 and below a quarter of the draws. Its posterior summaries then depend on where the
+chain happened to be and are far too narrow; this happens when omega is small next to the uncertainty of each
+adopter's effect.
 }

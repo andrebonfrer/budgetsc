@@ -224,6 +224,52 @@ plot_headline <- function(x, outcome = NULL, median = FALSE) {
   invisible(x)
 }
 
+#' Persona effects with intervals
+#'
+#' One panel per outcome, one line per persona: the `model` effect (an adopter with the persona's values, otherwise
+#' average) as a filled dot and the average effect of the adopters who match as an open square, each with its 95%
+#' posterior interval. The number of adopters who match is given with the persona's name.
+#' @param x The result of [persona_effects()].
+#' @param outcomes Outcomes to draw; default all in `x`.
+#' @param ncol Panels per row.
+#' @param main Optional title.
+#' @return The rows drawn, invisibly.
+#' @export
+plot_personas <- function(x, outcomes = NULL, ncol = NULL, main = NULL) {
+  e <- if (is.null(x)) NULL else data.table::as.data.table(x$effects)
+  if (is.null(e) || !nrow(e)) return(.plot_message("No persona effects to draw."))
+  outs <- intersect(outcomes %||% unique(e$outcome), unique(e$outcome)); if (!length(outs)) return(.plot_message("None of these outcomes is in the persona effects."))
+  pers <- unique(e$persona); na <- e$adopters[match(pers, e$persona)]; lab <- sprintf("%s (n = %s)", pers, .fmt_n(na))
+  nc <- ncol %||% min(length(outs), 3L); nr <- ceiling(length(outs) / nc); din <- graphics::par("din")
+  top <- if (is.null(main)) 1.5 else 2.8
+  pitch <- ((din[2] - top * graphics::par("csi")) / nr - 0.82) / length(pers)
+  w0 <- max(graphics::strwidth(lab, units = "inches", cex = 1)); cl <- max(0.2, min(0.85, (0.45 * din[1] - 0.3) / w0, pitch / (1.8 * graphics::strheight("M", units = "inches", cex = 1))))
+  labw <- w0 * cl + 0.3; gap <- 0.18; pw <- max((din[1] - labw - gap * nc) / nc, 0.5)
+  op <- .par_base(oma = c(0, 0, top, 0)); on.exit(graphics::par(op), add = TRUE)
+  graphics::layout(matrix(seq_len(nr * nc), nr, nc, byrow = TRUE), widths = c(labw + pw + gap, rep(pw + gap, nc - 1L))); on.exit(graphics::layout(1), add = TRUE)
+  graphics::par(cex = 1)
+  for (i in seq_along(outs)) {
+    o <- outs[i]; first <- (i - 1L) %% nc == 0L
+    graphics::par(mai = c(0.4, if (first) labw else 0.06, 0.42, gap - 0.06))
+    d <- .rows(e, e$outcome == o); m <- .rows(d, d$reading == "model"); m <- m[match(pers, m$persona)]; a <- .rows(d, d$reading == "adopters"); a <- a[match(pers, a$persona)]
+    y <- rev(seq_along(pers)); xl <- range(c(d$q025, d$q975, 0), na.rm = TRUE); xl <- xl + c(-1, 1) * 0.05 * diff(xl); off <- min(0.16, 0.5 * 0.33)
+    graphics::plot(m$mean, y, type = "n", xlim = xl, ylim = c(0.5, length(pers) + 0.5), xlab = "", ylab = "", axes = FALSE)
+    graphics::abline(h = y, col = .COL$grey_l)
+    at <- graphics::axTicks(1); hw <- graphics::strwidth(format(at, trim = TRUE), cex = 0.8) / 2; usr <- graphics::par("usr")[1:2]
+    keep <- at - hw >= usr[1] & at + hw <= usr[2]; if (sum(keep) < 2L) keep <- rank(abs(at - mean(usr)), ties.method = "first") <= 2L
+    graphics::axis(1, at = at[keep], lwd = 0, lwd.ticks = 0.6, cex.axis = 0.8); if (first) graphics::axis(2, at = y, labels = lab, lwd = 0, cex.axis = cl)
+    graphics::abline(v = 0, col = .COL$soft, lty = 3)
+    graphics::segments(m$q025, y + off, m$q975, y + off, col = .COL$blue, lwd = 1.6); graphics::points(m$mean, y + off, pch = 16, col = .COL$blue, cex = 1.1)
+    graphics::segments(a$q025, y - off, a$q975, y - off, col = .COL$orange, lwd = 1.6); graphics::points(a$mean, y - off, pch = 22, bg = "white", col = .COL$orange, cex = 1.05)
+    .mtext_fit(o, side = 3, line = 0.5, adj = 0, cex = 0.85)
+  }
+  key <- "filled dot: model, an adopter with these values, otherwise average;  open square: the adopters who match;  lines: 95% posterior intervals"
+  if (is.null(main)) .mtext_fit(key, outer = TRUE, side = 3, line = 0.2, adj = 0.99, cex = 0.75, col = .COL$soft)
+  else { .mtext_fit(paste0(main, ": effect by persona"), outer = TRUE, side = 3, line = 1.4, adj = 0.01, cex = 1, font = 2)
+    .mtext_fit(key, outer = TRUE, side = 3, line = 0.2, adj = 0.01, cex = 0.75, col = .COL$soft) }
+  invisible(.rows(e, e$outcome %in% outs))
+}
+
 #' Customers by month of first budget
 #'
 #' From the run's sample: (a) the adopters in the estimate (with a twin, when Stage 1 is finished) by month since their

@@ -25,5 +25,7 @@ data.table of character cells.
 }
 \description{
 Formats \code{\link[=headline_table]{headline_table()}} for reading: \code{"outcome"} gives one outcome with one row per run, \code{"run"} one run with one row
-per outcome, \code{"glance"} runs as rows and outcomes as columns with \verb{posterior mean / posterior median / model-free mean / model-free median} in each cell. Cells are \verb{estimate [95\% interval]}; \code{*} marks an interval that excludes 0.
+per outcome, \code{"glance"} runs as rows and outcomes as columns with \verb{posterior mean / posterior median / model-free mean / model-free median} in each cell. Cells are \verb{estimate [95\% interval]}; \code{*} marks an interval that excludes 0. \code{ess} is the
+effective sample size of the draws of the average effect; \code{!} (after it, or after the posterior mean in \code{"glance"})
+marks a chain that did not mix, whose posterior figures are not to be used.
 }

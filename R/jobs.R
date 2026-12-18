@@ -211,6 +211,39 @@ job_reset_failed <- function(run, jobs = NULL) {
 }
 
 
+#' Send finished jobs of a run back to be done again
+#'
+#' For refitting Stage 2 of a run with the same specification, for example after installing a corrected sampler. The result
+#' files of the jobs (`post/<outcome>.rds`) are moved to `post/before_<time>/`, not deleted, with the run's tables; the
+#' jobs are then `pending` and the next worker fits them. Jobs that are running are left alone. Stage 1 results are never
+#' touched: the twins stay as they are.
+#' @param run A `bsc_run`, or a run id or name.
+#' @param jobs Outcomes to redo; default all finished Stage 2 jobs of the run.
+#' @param root Project root, used when `run` is an id or name.
+#' @return Invisibly, the directory the earlier results were moved to (`NULL` when nothing was finished).
+#' @examples
+#' \dontrun{
+#' run <- run_load("model1_fwb_plain", root)
+#' job_redo(run)
+#' worker(job_fun_default(), root = root, runs = run$id, stages = "post", once = TRUE)
+#' summarise_run(run)
+#' }
+#' @export
+job_redo <- function(run, jobs = NULL, root = NULL) {
+  run <- .as_run(run, root)
+  jt <- job_table(run, "post"); jt <- jt[state == "done"]
+  if (!is.null(jobs)) jt <- jt[job %in% jobs]
+  if (!nrow(jt)) { message("job_redo(): no finished Stage 2 job", if (!is.null(jobs)) " among those named", " in ", run$name, "."); return(invisible(NULL)) }
+  to <- file.path(run$dir, "post", paste0("before_", format(Sys.time(), "%Y%m%d-%H%M%S"))); dir.create(to, recursive = TRUE, showWarnings = FALSE)
+  for (j in jt$job) { f <- .job_result_file(run, "post", j); if (file.exists(f) && !file.rename(f, file.path(to, basename(f)))) stop("could not move ", f, call. = FALSE) }
+  td <- file.path(run$dir, "tables")
+  if (dir.exists(td)) { dir.create(file.path(to, "tables"), showWarnings = FALSE); ff <- list.files(td, full.names = TRUE); ff <- ff[!dir.exists(ff)]
+    file.copy(ff, file.path(to, "tables"), copy.date = TRUE) }
+  bsc_log(run, "Stage 2 results of ", paste(jt$job, collapse = ", "), " moved to post/", basename(to), "/ to be fitted again")
+  invisible(to)
+}
+
+
 #' Release locks held by dead workers
 #'
 #' Removes a job's lock directory so the job returns to `pending`. Use for

@@ -43,7 +43,10 @@ One row per run and outcome, from the Gibbs draws (\verb{post/<outcome>.rds}) an
 \item \code{heldout_shift}: the average shift of the gap in the held-out weeks, when the first level has \code{heldout_block};
 \item \code{net_of_heldout}: effect minus held-out shift, from the joint draws;
 \item \code{free_mean}, \code{free_median}: the mean and median across adopters of the model-free effect (\code{\link[=model_free_effects]{model_free_effects()}}),
-with bootstrap intervals from resampling adopters.
+with bootstrap intervals from resampling adopters;
+\item \code{effect_ess}, \code{draws}: the effective sample size of the draws of the average effect, and their number. Where it is
+below 100 and below a quarter of the draws the chain did not mix and the posterior columns of that row are not
+reliable; the table then carries an attribute \code{note} that names the rows.
 }
 }
 \details{

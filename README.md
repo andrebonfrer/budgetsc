@@ -47,6 +47,28 @@ Workers started from the interface are ordinary `serve_runs()` processes, detach
 when the interface is closed, and they share runs with workers started by hand or on other machines. Do not reinstall
 packages while they run.
 
+### Personas (0.7.2)
+
+A persona is an adopter described by some of the moderators of a finished run. Two posteriors are given for each: the
+effect the second level gives an adopter with those values (`model`), and the average effect of the adopters who match
+(`adopters`).
+
+```r
+moderator_levels("model1_fwb_plain", root = root)          # what can be set, and to what
+pe <- persona_effects("model1_fwb_plain", root = root, personas = list(
+  "Woman, weekly pay, monthly budget" = list(gender = "F", pay = "weekly", frequency = 31),
+  "Man, monthly pay, high income"     = list(gender = "M", pay = "monthly", income_mean = "high")))
+pe$personas                                                # definitions and how many adopters match
+persona_layout(pe, "model"); persona_layout(pe, "adopters"); persona_layout(pe, "model", "differences")
+plot_personas(pe)
+```
+
+In the interface: Moderators, sub-tab Personas, three personas side by side.
+
+Stage 2 needs scmBayesPost 0.4.10 or later. Earlier versions drew the moderator coefficients with the wrong covariance,
+and their chains did not mix where the unexplained spread of the effects is small. A run fitted before is marked where
+its results are read; `job_redo(run)` followed by a worker fits its Stage 2 again on the same twins.
+
 ### Specifying where the data are not (0.7.1)
 
 The interface needs no data to specify a model. On a machine without the panel:

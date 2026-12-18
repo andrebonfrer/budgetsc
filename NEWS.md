@@ -1,3 +1,46 @@
+# budgetsc 0.7.2
+
+Personas, and guards against two faults of the sampler that scmBayesPost 0.4.10 corrects.
+
+* **Personas.** A persona is an adopter described by some of the moderators of a run: a woman, paid weekly, with a monthly
+  budget. `persona_effects(run, personas)` gives two posteriors for each persona and outcome, from the draws of a finished
+  run: `model`, the effect the second level gives an adopter with those values, every moderator that is not set at the
+  average of the adopters (it exists for any combination, and differs between personas only through what they set); and
+  `adopters`, the average effect of the adopters who match, with their number. The differences between personas are
+  computed draw by draw. A persona without settings, the average adopter, is added for comparison.
+  `moderator_levels()` lists what can be set: a level for a class or a moderator with few values, `"low"`, `"middle"` or
+  `"high"` (thirds among the adopters) or a range for a continuous one. 0/1 columns that share a name prefix and never
+  occur together (`pay_weekly`, `pay_monthly`, `pay_other`) are one classification (`pay = "weekly"`, `"none"` for the
+  class without a column), and a column that is a function of another (`ncat_sq`) moves with it.
+  `persona_layout()` lays the result out as one table, `plot_personas()` draws it.
+* **Moderators tab, sub-tab Personas**: three personas side by side, each set from lists that show how many adopters
+  have each value; the tables for either reading, the differences and the figure; Save writes them under
+  `<root>/Revision/app`.
+* **scmBayesPost before 0.4.10 drew the second-level coefficients with the wrong covariance** (its multivariate normal
+  generator used the transpose of the Cholesky factor; see the NEWS of scmBayesPost 0.4.10). The posterior intervals of
+  the moderator coefficients, of everything computed from them and, through the hierarchical prior, of the effects were
+  affected; an intercept-only second level was not. From this version:
+  * Stage 2 is not fitted with scmBayesPost older than 0.4.10: the job fails with a message that says so
+    (`options(budgetsc.old_sampler = TRUE)` fits anyway, to reproduce an earlier result);
+  * every Stage 2 result records the versions that made it (`fitted_with` in `post/<outcome>.rds`);
+  * `bayes_tables()` returns a `note` attribute for a run fitted with an older sampler, and the Moderators tab, the
+    Personas sub-tab, `persona_effects()`, `moderator_levels()` and `run_report()` show it. For results from before this
+    version, which have no record, the version installed when the run was registered is used;
+  * `job_redo(run)` sends the finished Stage 2 jobs of a run back to be fitted again. The earlier results and tables are
+    moved to `post/before_<time>/`, not deleted; the twins are not touched.
+* **Chains that did not mix are named where results are read.** Up to scmBayesPost 0.4.9 the level of the effects moved by
+  about omega / sqrt(adopters) per iteration, so where omega is small next to the uncertainty of one adopter's effect the
+  draws of the average effect were almost perfectly autocorrelated: the posterior mean depended on the seed and the
+  interval was far too narrow, also with an intercept-only second level. scmBayesPost 0.4.10 draws the second-level
+  coefficients together with the adopters' effects, which removes this. In budgetsc:
+  * `headline_table()` gains `effect_ess` and `draws`, the effective sample size of the draws of the average effect and
+    their number, and a `note` attribute that names the rows whose chain did not mix (an effective sample size below 100
+    and below a quarter of the draws). `headline_layout()` shows `ess`, with `!` for such a row; the Headline tab and
+    `run_report()` print the note;
+  * `bayes_tables()` carries the same note, shown in Moderators; `persona_effects()` has it in `notes`.
+  * The earlier scheme can be asked for, to reproduce a result: `spec_modify(spec, "post.priors.gamma_draw" = "conditional")`
+    (scmBayesPost 0.4.10 or later; it is part of the specification, so it gives another run id).
+
 # budgetsc 0.7.1
 
 Specifying a model where the data are not, and running it where they are.

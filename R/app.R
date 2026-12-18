@@ -84,6 +84,9 @@ table.bsc-table td.num, table.bsc-table th.num { text-align: right; font-variant
 table.bsc-click tbody tr { cursor: pointer; } table.bsc-click tbody tr:hover { background: #f3f7fd; }
 table.bsc-table tr.sel, table.bsc-click tbody tr.sel:hover { background: #dce9fb; }
 .bsc-note { color: #666; font-size: 12.5px; margin: 4px 0 8px 0; }
+.bsc-pgrid .form-group { margin-bottom: 3px; } .bsc-pgrid select.form-control { height: 28px; padding: 2px 6px; font-size: 12.5px; }
+.bsc-pgrid .bsc-plab { padding-top: 5px; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .bsc-pgrid .bsc-plab span { color: #888; font-size: 11.5px; }
+.bsc-pgrid input.form-control { height: 30px; font-weight: 600; }
 .bsc-ok { color: #1b6b34; font-weight: 600; } .bsc-warn { color: #9a5b00; } .bsc-bad { color: #a32020; font-weight: 600; }
 .bsc-box { border: 1px solid #e3e6ea; border-radius: 4px; padding: 10px 12px; margin-bottom: 10px; background: #fff; }
 pre.bsc-code, .bsc-pre pre { font-size: 12px; background: #f7f8fa; border: 1px solid #e3e6ea; white-space: pre-wrap; word-break: break-word; max-height: 420px; overflow-y: auto; }
@@ -286,11 +289,21 @@ document.addEventListener('click', function(e) {
         col(4, shiny::selectInput("m_outcome1", "Outcome for the side-by-side runs and the detail table", "", width = "100%"), shiny::checkboxInput("m_int", "Include the intercept in the figure", FALSE, width = "100%"))),
     note("Second-level coefficients (gamma): how the effect differs with each moderator. As estimated they are per one sd of a continuous moderator and per unit of a 0/1 moderator; * marks a 95% interval that excludes 0. ",
          "The intercept is the expected effect with every moderator at its mean and 0/1 moderators at 0."),
-    shiny::uiOutput("m_table"), shiny::uiOutput("m_saved"),
+    shiny::uiOutput("m_warn"), shiny::uiOutput("m_table"), shiny::uiOutput("m_saved"),
     shiny::plotOutput("m_plot", height = "auto"),
     shiny::tabsetPanel(
       shiny::tabPanel("Detail for one outcome", shiny::uiOutput("m_detail")),
       shiny::tabPanel("Expected effect by moderator value", note("Posterior of the expected effect at the 10th, 50th and 90th percentile of each continuous moderator and at 1 for each 0/1 moderator, the others at their means."), shiny::uiOutput("m_profiles")),
+      shiny::tabPanel("Personas",
+        note("A persona is an adopter described by some of the moderators: a woman, paid weekly, with a monthly budget. Set what describes each persona and leave the rest; a persona with nothing set is left out. ",
+             "Two posteriors are given for each. ", tags$b("Model"), ": the effect the second level gives an adopter with these values, every moderator that is not set at the average of the adopters. ",
+             "It exists for any combination and differs between personas only through what they set. ", tags$b("Adopters who match"), ": the average effect of the adopters who have these values, ",
+             "with everything else that goes with them. Numbers in brackets are adopters."),
+        shiny::uiOutput("p_grid"),
+        row(col(5, tags$div(style = "padding-top: 4px;", shiny::actionButton("p_go", "Estimate", class = "btn-primary"), shiny::actionButton("p_save", "Save"), shiny::actionButton("p_clear", "Clear the form"))),
+            col(7, shiny::radioButtons("p_reading", NULL, c("Tables show: the model" = "model", "the adopters who match" = "adopters"), inline = TRUE))),
+        shiny::uiOutput("p_notes"), shiny::uiOutput("p_out"), shiny::uiOutput("p_saved"),
+        shiny::plotOutput("p_plot", height = "auto")),
       shiny::tabPanel("First-level coefficients", note("Average across adopters of each first-level coefficient: posterior mean, sd, 95% interval and P(< 0)."), shiny::uiOutput("m_population")),
       shiny::tabPanel("Spread and variance explained", note("sigma: sd of the weekly gap around its fitted line. omega: sd across adopters of each first-level coefficient; for the effect, the spread the moderators do not explain."), shiny::uiOutput("m_hyper")),
       shiny::tabPanel("Adopters", note("Distribution of the adopters' posterior mean effects. 'Clearly' means a posterior probability above 0.95."), shiny::uiOutput("m_adopters"))))
@@ -350,9 +363,17 @@ document.addEventListener('click', function(e) {
       tags$h4("Reading the results"),
       tags$ul(
         tags$li("The posterior intervals of the average effect are too narrow as standard errors: weeks are treated as independent and adopters share donors. Read them beside the model-free intervals."),
+        tags$li(tags$b("A chain that did not mix"), " is named in red under the Headline table and in Moderators. Its draws of the average effect are so autocorrelated (effective sample size below 100) that they cover only part of the posterior: ",
+                "the mean and the interval then depend on where the chain happened to be, and another seed gives another answer. scmBayesPost before 0.4.10 did this wherever the unexplained spread of the effects (omega) ",
+                "is small next to the uncertainty of each adopter's effect; fitting Stage 2 again with 0.4.10 or later cures it. Until then use the model-free estimates for such an outcome."),
         tags$li("With a two-sided trend the effect is the jump at adoption, not the average post effect."),
         tags$li("A held-out shift that is as large as the effect says the gap opened before the budget was set."),
-        tags$li("Where a design masks post weeks, late event weeks rest on few adopters; the gap figure draws them faint.")),
+        tags$li("Where a design masks post weeks, late event weeks rest on few adopters; the gap figure draws them faint."),
+        tags$li(tags$b("Personas"), " (Moderators, sub-tab Personas) describe an adopter by some of the moderators. The model reading is the expected effect for adopters with those values, the other moderators at the average; ",
+                "it answers what the model says about such a customer in general. The reading from the adopters who match is the average effect among them; with few of them it rests on those few. ",
+                "For the average adopter the model reading is the wider one: its variance is that of the adopters' reading plus omega squared over the number of adopters."),
+        tags$li("A run marked in red in Moderators had its moderator coefficients drawn by scmBayesPost before 0.4.10, which used the wrong covariance for them. Install 0.4.10 or later, then ",
+                tags$code("job_redo(run_load(\"<name>\", root))"), " and start a worker: Stage 2 is fitted again on the same twins and the earlier results are kept under ", tags$code("post/before_<time>/"), ".")),
       tags$h4("Away from the data"),
       tags$p("A model can be specified on a machine that has neither the panel nor the runs. Start the interface there on any folder with ",
              tags$code("run_app(\"~/budgetsc_specs\", script_root = \"/nfs/project\")"), ", or set the folder under \"The script\" in Specify. ",
@@ -366,7 +387,7 @@ document.addEventListener('click', function(e) {
         tags$li("The machine that runs the scripts needs the same version of budgetsc, and no Shiny.")),
       tags$h4("From a script"),
       tags$p("Everything here is a function of the package: ", tags$code("spec_from_design()"), ", ", tags$code("spec_apply()"), ", ", tags$code("spec_code()"), ", ", tags$code("spec_code_variant()"), ", ", tags$code("spec_check()"), ", ", tags$code("worker_launch()"), ", ", tags$code("serve_runs()"), ", ", tags$code("run_report()"), ", ",
-             tags$code("runs_overview()"), ", ", tags$code("headline_table()"), ", ", tags$code("bayes_tables()"), ", ", tags$code("gamma_layout()"), ", ", tags$code("fit_quality()"), ", ", tags$code("gap_path()"), " and the ", tags$code("plot_*()"), " functions.")))
+             tags$code("runs_overview()"), ", ", tags$code("headline_table()"), ", ", tags$code("bayes_tables()"), ", ", tags$code("gamma_layout()"), ", ", tags$code("moderator_levels()"), ", ", tags$code("persona_effects()"), ", ", tags$code("persona_layout()"), ", ", tags$code("fit_quality()"), ", ", tags$code("gap_path()"), " and the ", tags$code("plot_*()"), " functions.")))
 
   shiny::navbarPage(title, id = "tabs", header = tags$div(tags$head(tags$style(shiny::HTML(.APP_CSS)), tags$script(shiny::HTML(.APP_JS))), header),
                     tab_runs, tab_spec, tab_run, tab_head, tab_mod, tab_diag, tab_fig, tab_help)
@@ -376,7 +397,7 @@ document.addEventListener('click', function(e) {
   force(root); force(out_dir); force(script_root)
   function(input, output, session) {
     tags <- shiny::tags
-    rv <- shiny::reactiveValues(tick = 0, base = NULL, cat = NULL, cols = NULL, headline = NULL, h_saved = NULL, bayes = list(), bayes_all = NULL, m_saved = NULL,
+    rv <- shiny::reactiveValues(tick = 0, base = NULL, cat = NULL, cols = NULL, headline = NULL, h_saved = NULL, bayes = list(), bayes_all = NULL, m_saved = NULL, persona = NULL, p_saved = NULL,
                                 fit = NULL, weights = NULL, sampler = NULL, trace = NULL, d_saved = NULL, wsel = NULL, wtick = 0, draw = NULL, g_saved = NULL)
     notify <- function(msg, type = "message", duration = 6) shiny::showNotification(msg, type = type, duration = duration)
     try_or <- function(expr, what) tryCatch(expr, error = function(e) { notify(paste0(what, ": ", conditionMessage(e)), "error", 12); NULL })
@@ -728,8 +749,9 @@ document.addEventListener('click', function(e) {
     output$h_table <- shiny::renderUI({ if (is.null(rv$headline)) return(tags$p(class = "bsc-note", "Put runs in view and press Compute. The first time a run is read takes a while; after that it is stored with the run."))
       d <- h_shown(); same <- character(0)
       if (nrow(d) > 1L) for (k in intersect(c("design", "twins", "sample", "first_level", "adopters"), names(d))) if (length(unique(d[[k]])) == 1L) { same <- c(same, sprintf("%s: %s", gsub("_", " ", k), d[[k]][1])); d[[k]] <- NULL }
-      tags$div(if (identical(input$h_layout, "glance")) tags$p(class = "bsc-note", "Each cell: posterior mean / posterior median / model-free mean / model-free median. * = the posterior interval of the mean excludes 0."),
-               if (length(same)) tags$p(class = "bsc-note", tags$b("The same in every row. "), paste0(paste(trimws(same), collapse = "; "), ".")), .ui_table(d)) })
+      tags$div(if (identical(input$h_layout, "glance")) tags$p(class = "bsc-note", "Each cell: posterior mean / posterior median / model-free mean / model-free median. * = the posterior interval of the mean excludes 0. ! = the chain did not mix: do not use the posterior figures."),
+               if (length(same)) tags$p(class = "bsc-note", tags$b("The same in every row. "), paste0(paste(trimws(same), collapse = "; "), ".")), .ui_table(d),
+               if (!is.null(attr(rv$headline, "note"))) tags$p(class = "bsc-bad", attr(rv$headline, "note"))) })
     output$h_plot <- shiny::renderPlot({ h <- rv$headline; shiny::req(h); o <- if (identical(input$h_layout, "outcome") && !is.null(input$h_which) && input$h_which %in% h$outcome) input$h_which else h$outcome[1]
       plot_headline(h, o, median = isTRUE(input$h_median)) }, height = function() { h <- rv$headline; if (is.null(h)) 10 else 150 + 34 * length(unique(h$run)) }, res = 96)
     on(input$h_save, { h <- rv$headline; if (is.null(h)) return(notify("Nothing computed yet.", "warning")); d <- file.path(out_dir, "tables"); st <- stamp()
@@ -773,6 +795,66 @@ document.addEventListener('click', function(e) {
       if (!is.null(bt$moderators)) .save_table(gamma_layout(bt$moderators, "outcome", "estimate"), d, sprintf("%s_gamma_%s", nm, st), paste("Moderator coefficients, posterior mean (sd):", name_of(input$m_run)))
       rv$m_saved <- sprintf("Saved under %s: %s_{gamma, moderators, profiles, population, hyper, adopters}_%s (csv, md, tex).", d, nm, st) })
     output$m_saved <- shiny::renderUI(if (!is.null(rv$m_saved)) tags$p(class = "bsc-ok", rv$m_saved))
+    output$m_warn <- shiny::renderUI({ n <- attr(m_bt(), "note"); if (length(n)) shiny::tagList(lapply(n, function(z) tags$p(class = "bsc-bad", z))) })
+
+    # ---- Moderators: personas ----------------------------------------------------------------------------------------
+    ## the form is built from the moderators of the run chosen above; the draws are read at the first Estimate and kept while the run stays chosen
+    p_store <- new.env()
+    p_form <- shiny::reactive({ run <- get_run(input$m_run); rv$tick; if (is.null(run)) return(NULL)
+      shiny::withProgress(message = "Reading the moderators", value = 0.5, tryCatch(.persona_rows(run), error = function(e) list(error = conditionMessage(e)))) })
+    shiny::observeEvent(input$m_run, { rv$persona <- NULL; rv$p_saved <- NULL; p_store$data <- NULL }, ignoreNULL = FALSE)
+    output$p_grid <- shiny::renderUI({ f <- p_form()
+      if (is.null(f)) return(tags$p(class = "bsc-note", "Choose a run above."))
+      if (!is.null(f$error)) return(tags$p(class = "bsc-warn", f$error))
+      if (!length(f$rows)) return(tags$p(class = "bsc-note", "The second level of this run has an intercept only: there are no moderators to describe a persona with."))
+      cols <- function(first, f3) shiny::fluidRow(shiny::column(3, first), lapply(1:3, function(i) shiny::column(3, f3(i))))
+      tags$div(class = "bsc-pgrid",
+        cols(tags$div(class = "bsc-plab", tags$b("Moderator"), tags$span(sprintf("  %s adopters in the model", .fmt_n(f$adopters)))),
+             function(i) shiny::textInput(paste0("p_name_", i), NULL, value = paste("Persona", LETTERS[i]), width = "100%")),
+        lapply(seq_along(f$rows), function(k) { r <- f$rows[[k]]
+          cols(tags$div(class = "bsc-plab", title = paste(r$label, r$hint), r$label, if (nzchar(r$hint)) tags$span(paste0("  ", r$hint))),
+               function(i) shiny::selectInput(paste0("p_", k, "_", i), NULL, choices = r$choices, selected = "", width = "100%", selectize = FALSE)) }),
+        if (length(f$follow)) tags$p(class = "bsc-note", paste0("Set with the moderator they are computed from: ", paste(f$follow, collapse = "; "), "."))) })
+    on(input$p_clear, { f <- p_form(); if (is.null(f) || !is.null(f$error)) return()
+      for (k in seq_along(f$rows)) for (i in 1:3) shiny::updateSelectInput(session, paste0("p_", k, "_", i), selected = "") })
+    p_read <- function() { f <- p_form(); out <- list()
+      for (i in 1:3) { p <- list()
+        for (k in seq_along(f$rows)) { v <- input[[paste0("p_", k, "_", i)]]; if (!is.null(v) && nzchar(v)) p[[f$rows[[k]]$key]] <- v }
+        if (!length(p)) next
+        nm <- trimws(input[[paste0("p_name_", i)]] %||% ""); if (!nzchar(nm)) nm <- paste("Persona", LETTERS[i])
+        if (nm %in% names(out)) stop("Two personas are called '", nm, "': give them different names.", call. = FALSE)
+        out[[nm]] <- p }
+      out }
+    on(input$p_go, { run <- get_run(input$m_run); f <- p_form()
+      if (is.null(run) || is.null(f) || !is.null(f$error) || !length(f$rows)) return(notify("Choose a run with a finished Stage 2 and moderators.", "warning"))
+      pers <- p_read(); if (!length(pers)) return(notify("Set at least one moderator for a persona.", "warning"))
+      o <- input$m_outcomes; o <- if (length(o)) o else { a <- run$spec$post$outcomes; a[file.exists(file.path(run$dir, "post", paste0(a, ".rds")))] }
+      res <- shiny::withProgress(message = "Personas", detail = if (is.null(p_store$data)) "reading the draws" else NULL, value = 0.5,
+                                 persona_effects(run, pers, outcomes = o, data = p_store$data, keep_data = TRUE))
+      p_store$data <- res$data; res$data <- NULL; rv$persona <- res; rv$p_saved <- NULL })
+    output$p_notes <- shiny::renderUI({ r <- rv$persona; f <- p_form(); n <- unique(c(if (!is.null(f) && is.null(f$error)) f$notes, r$notes))
+      if (length(n)) shiny::tagList(lapply(n, function(z) tags$p(class = if (grepl("scmBayesPost|did not mix", z)) "bsc-bad" else "bsc-warn", z))) })
+    output$p_out <- shiny::renderUI({ r <- rv$persona; if (is.null(r)) return(NULL); rd <- input$p_reading %||% "model"
+      what <- if (rd == "model") "Model: an adopter with these values, the other moderators at the average of the adopters" else "The adopters who match: the average of their effects"
+      shiny::tagList(
+        .ui_table(r$personas, labels = c(persona = "Persona", definition = "Set to", adopters = "Adopters who match")),
+        tags$h5(paste0(what, ". Posterior mean [95% interval]; * excludes 0.")), .ui_table(persona_layout(r, rd)),
+        tags$h5("Differences between the personas, from the same draws"), .ui_table(persona_layout(r, rd, "differences", rows = "persona"), empty = "One persona: nothing to compare."),
+        tags$p(class = "bsc-note", "These are posterior intervals of the fitted model: read them beside the model-free intervals of the Headline tab, which are wider. ",
+               "The model reading is the expected effect for adopters with these values, not the range of effects among them.")) })
+    output$p_plot <- shiny::renderPlot({ r <- rv$persona; shiny::req(r); plot_personas(r, main = r$run) },
+      height = function() { r <- rv$persona; if (is.null(r)) return(10); ceiling(length(unique(r$effects$outcome)) / 3) * (120 + 34 * nrow(r$personas)) + 40 }, res = 96)
+    on(input$p_save, { r <- rv$persona; if (is.null(r)) return(notify("Nothing estimated yet.", "warning")); d <- file.path(out_dir, "tables"); st <- stamp(); nm <- gsub("[^A-Za-z0-9_.-]", "_", r$run)
+      .save_table(r$personas, d, sprintf("%s_personas_definitions_%s", nm, st), paste("Personas:", r$run))
+      .save_table(r$effects, d, sprintf("%s_personas_effects_%s", nm, st), paste("Persona effects, both readings:", r$run))
+      .save_table(persona_layout(r, "model"), d, sprintf("%s_personas_model_%s", nm, st), paste("Persona effects, model reading, posterior mean [95% interval]:", r$run))
+      .save_table(persona_layout(r, "adopters"), d, sprintf("%s_personas_adopters_%s", nm, st), paste("Persona effects, adopters who match, posterior mean [95% interval]:", r$run))
+      if (!is.null(r$differences)) { .save_table(r$differences, d, sprintf("%s_personas_differences_%s", nm, st), paste("Differences between personas, both readings:", r$run))
+        .save_table(persona_layout(r, "model", "differences", rows = "persona"), d, sprintf("%s_personas_differences_model_%s", nm, st), paste("Differences between personas, model reading, posterior mean [95% interval]:", r$run)) }
+      h <- (ceiling(length(unique(r$effects$outcome)) / 3) * (120 + 34 * nrow(r$personas)) + 40) / 96
+      for (ext in c("png", "pdf")) save_figure(file.path(out_dir, "figures", sprintf("%s_personas_%s.%s", nm, st, ext)), function() plot_personas(r, main = r$run), width = 10, height = max(h, 2.6))
+      rv$p_saved <- sprintf("Saved under %s: %s_personas_{definitions, effects, model, adopters, differences}_%s (csv, md, tex) and, under figures, %s_personas_%s.png and .pdf.", d, nm, st, nm, st) })
+    output$p_saved <- shiny::renderUI(if (!is.null(rv$p_saved)) tags$p(class = "bsc-ok", style = "word-break: break-all;", rv$p_saved))
 
     # ---- Diagnostics -------------------------------------------------------------------------------------------------
     d_run <- shiny::reactive(get_run(input$d_run))
