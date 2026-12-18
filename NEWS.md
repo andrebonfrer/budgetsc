@@ -1,3 +1,105 @@
+# budgetsc 0.7.2
+
+Personas, and guards against two faults of the sampler that scmBayesPost 0.4.10 corrects.
+
+* **Personas.** A persona is an adopter described by some of the moderators of a run: a woman, paid weekly, with a monthly
+  budget. `persona_effects(run, personas)` gives two posteriors for each persona and outcome, from the draws of a finished
+  run: `model`, the effect the second level gives an adopter with those values, every moderator that is not set at the
+  average of the adopters (it exists for any combination, and differs between personas only through what they set); and
+  `adopters`, the average effect of the adopters who match, with their number. The differences between personas are
+  computed draw by draw. A persona without settings, the average adopter, is added for comparison.
+  `moderator_levels()` lists what can be set: a level for a class or a moderator with few values, `"low"`, `"middle"` or
+  `"high"` (thirds among the adopters) or a range for a continuous one. 0/1 columns that share a name prefix and never
+  occur together (`pay_weekly`, `pay_monthly`, `pay_other`) are one classification (`pay = "weekly"`, `"none"` for the
+  class without a column), and a column that is a function of another (`ncat_sq`) moves with it.
+  `persona_layout()` lays the result out as one table, `plot_personas()` draws it.
+* **Moderators tab, sub-tab Personas**: three personas side by side, each set from lists that show how many adopters
+  have each value; the tables for either reading, the differences and the figure; Save writes them under
+  `<root>/Revision/app`.
+* **scmBayesPost before 0.4.10 drew the second-level coefficients with the wrong covariance** (its multivariate normal
+  generator used the transpose of the Cholesky factor; see the NEWS of scmBayesPost 0.4.10). The posterior intervals of
+  the moderator coefficients, of everything computed from them and, through the hierarchical prior, of the effects were
+  affected; an intercept-only second level was not. From this version:
+  * Stage 2 is not fitted with scmBayesPost older than 0.4.10: the job fails with a message that says so
+    (`options(budgetsc.old_sampler = TRUE)` fits anyway, to reproduce an earlier result);
+  * every Stage 2 result records the versions that made it (`fitted_with` in `post/<outcome>.rds`);
+  * `bayes_tables()` returns a `note` attribute for a run fitted with an older sampler, and the Moderators tab, the
+    Personas sub-tab, `persona_effects()`, `moderator_levels()` and `run_report()` show it. For results from before this
+    version, which have no record, the version installed when the run was registered is used;
+  * `job_redo(run)` sends the finished Stage 2 jobs of a run back to be fitted again. The earlier results and tables are
+    moved to `post/before_<time>/`, not deleted; the twins are not touched.
+* **Chains that did not mix are named where results are read.** Up to scmBayesPost 0.4.9 the level of the effects moved by
+  about omega / sqrt(adopters) per iteration, so where omega is small next to the uncertainty of one adopter's effect the
+  draws of the average effect were almost perfectly autocorrelated: the posterior mean depended on the seed and the
+  interval was far too narrow, also with an intercept-only second level. scmBayesPost 0.4.10 draws the second-level
+  coefficients together with the adopters' effects, which removes this. In budgetsc:
+  * `headline_table()` gains `effect_ess` and `draws`, the effective sample size of the draws of the average effect and
+    their number, and a `note` attribute that names the rows whose chain did not mix (an effective sample size below 100
+    and below a quarter of the draws). `headline_layout()` shows `ess`, with `!` for such a row; the Headline tab and
+    `run_report()` print the note;
+  * `bayes_tables()` carries the same note, shown in Moderators; `persona_effects()` has it in `notes`.
+  * The earlier scheme can be asked for, to reproduce a result: `spec_modify(spec, "post.priors.gamma_draw" = "conditional")`
+    (scmBayesPost 0.4.10 or later; it is part of the specification, so it gives another run id).
+
+# budgetsc 0.7.1
+
+Specifying a model where the data are not, and running it where they are.
+
+* `run_app(root, script_root = )`: the interface can be started on any folder, with neither panel nor runs, and write
+  every model as a script for the project folder of another machine ("Save the code as a script" in Specify; the folder
+  can also be set there). `root` is created if it does not exist. A run id depends on the specification only, so the id
+  shown where the model is specified is the id it gets where it runs. The machine that runs the scripts needs this
+  version of budgetsc and no shiny.
+* The script that Specify writes now runs through every stage: it checks the names against the panel, registers the
+  run, fits Stage 1 and Stage 2 (`workers` processes), summarises, and prints and saves the tables and figures. It starts
+  with a comment and a printed line that say when it was written, and requires this version. A changed model saved under
+  the same name gets a new file (`_v2`, `_v3`).
+* A Stage 2 variant of a run that only the other machine has: type its name or id under "1. Start from". Its sample,
+  weeks and matching are taken as they are, with the twins; outcomes, first-level regression, moderators and sampler are
+  each either kept as in that run or set. `spec_code_variant()` writes the script.
+* `spec_check()`: looks up the matched series, outcomes and moderators of a specification in the panel copy of a run
+  that has one (the run whose twins are reused, else the most recent run with the same data), and stops with the names
+  it did not find. For a run that reuses twins it also checks that the source is registered and has the same Stage 1.
+* `run_report()`: for one or several runs, the headline table with model-free intervals, the moderator table, the fit of
+  the twins with the held-out test, the sampler checks and the figures, printed and saved under
+  `<root>/Revision/app/reports/`. A run that is not finished is reported with its failed jobs.
+* `spec_code()` gains `script_root`, `check`, `report`, `workers` and `header`.
+* `spec_apply()`: a variant on reused twins (`sc_from`) that does not give `heldout_weeks` keeps the base's own setting;
+  before, it was reset to the held-out weeks of matching.
+* The panel file in Specify can be typed, since a folder without data has no file to list.
+
+# budgetsc 0.7.0
+
+A Shiny interface to the whole workflow, and the functions behind it. Existing specs, run ids and results are unchanged;
+`shiny` is a suggested package, so machines that only run workers do not need it.
+
+* **`run_app(root)`** starts the interface on this machine (loopback address `127.0.0.1` by default; from RStudio it opens in
+  the viewer). Tabs: *Runs* (status of every registered run, the settings in which chosen runs differ, R code that recreates
+  a run), *Specify* (build a model from a design or from a registered run: comparison group, pre-weeks, held-out weeks,
+  matching series, outcomes, first-level regression, moderators; validated as you go and shown as R code), *Run* (start, watch
+  and stop background workers; jobs and failures), *Headline*, *Moderators* (gamma tables), *Diagnostics* and *Figures*.
+  Tables and figures are saved under `<root>/Revision/app`; nothing is downloaded through the browser.
+* **Building specifications**: `design_presets()`, `spec_from_design()`, `first_level_formula()` / `first_level_parse()`,
+  `moderator_formula()` / `moderator_terms()`, `outcome_families()`, `spec_apply()` (lay choices over a base spec, touching
+  only what differs), `spec_diff()`, `spec_compare()`, `spec_code()` (R code that recreates a spec and has the same run id)
+  and `variable_catalogue()`.
+* **Background workers**: `serve_runs()` works through the given runs until they are finished (waiting while another
+  worker holds Stage 1, then summarising), `worker_launch()` starts such processes detached from the session,
+  `worker_list()`, `worker_log()`, `worker_stop()` (which releases the jobs the worker held) and `worker_command()`.
+  Records and logs are under `<root>/Runs/_workers/`.
+* **Reading results** (what the scripts `headline_compare.R` and `bayes_results.R` computed, now in the package):
+  `headline_table()` and `headline_layout()` (posterior mean and median effect, held-out shift, effect net of it, and the
+  model-free mean, median and held-out gap with bootstrap intervals), `bayes_tables()` (population coefficients,
+  hyperparameters, moderators, profiles, adopters, sampler checks, per-adopter effects, trace), `gamma_layout()`,
+  `gap_matrix()`, `model_free_effects()`, `gap_path()` (average gap by event week with the fitted first-level path),
+  `fit_quality()` (matching error relative to each series' level, held-out test), `weight_summary()` and `runs_overview()`.
+  All of them apply the design's post-week mask (two-launch, masked later adopters). With `cache = TRUE` the expensive
+  pieces are stored under `<run dir>/cache/` and reused while the files they came from are unchanged. The bootstrap of
+  `headline_table()` is seeded per run and outcome, so its intervals can differ in the last digit from the script's.
+* `job_reset_failed()` returned an error when the run had no failed job; it now returns nothing.
+* **Figures** in base graphics: `plot_gap_path()`, `plot_effects()`, `plot_moderators()`, `plot_headline()`,
+  `plot_adoption()`, `plot_design()`, `plot_weights()`, `plot_trace()`, and `save_figure()` for PNG or PDF.
+
 # budgetsc 0.6.5
 
 * **Masked later-adopters design.** `sample.design = "later_adopters"` with

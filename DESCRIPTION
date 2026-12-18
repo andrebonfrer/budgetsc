@@ -1,7 +1,7 @@
 Package: budgetsc
 Type: Package
 Title: Reproducible Synthetic-Control and Bayesian Post-Estimation Pipeline for the Household Budgeting Study
-Version: 0.6.5
+Version: 0.7.2
 Authors@R: person("Andre", "Bonfrer", role = c("aut", "cre"), email = "andre.bonfrer@deakin.edu.au")
 Description: Analysis pipeline for the digital-budgeting and financial-wellbeing
     project. A run is described by a specification (spec) with a deterministic
@@ -13,7 +13,10 @@ Description: Analysis pipeline for the digital-budgeting and financial-wellbeing
     eligibility, and write tidy CSV tables with HTML/LaTeX twins plus diagnostics
     (pre-trend slope, held-out gaps, placebo distributions, donor contamination).
     A directory-based lock protocol lets several machines on one shared
-    filesystem work through registered runs without a scheduler.
+    filesystem work through registered runs without a scheduler. run_app()
+    is a Shiny interface to the whole workflow: specifying models, running
+    them in the background, and reading headline effects, moderator tables,
+    diagnostics and figures.
 License: MIT + file LICENSE
 Encoding: UTF-8
 Depends: R (>= 4.1)
@@ -21,12 +24,17 @@ Imports:
     data.table (>= 1.14),
     digest,
     yaml,
+    graphics,
+    grDevices,
+    parallel,
     stats,
+    tools,
     utils
 Suggests:
     testthat (>= 3.0.0),
     augMultiSynth,
-    scmBayesPost,
+    scmBayesPost (>= 0.4.10),
+    shiny (>= 1.5.0),
     fixest,
     gt,
     ggplot2
