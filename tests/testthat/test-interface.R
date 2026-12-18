@@ -1,4 +1,5 @@
 # 0.7.0: the functions behind run_app() (builder, results, figures, background workers) and the application's server.
+# 0.7.1: scripts for another machine (spec_code(script_root = ), spec_code_variant()), spec_check() and run_report().
 # Synthetic panel and stub backends, so it runs anywhere; the comparison with summarise_run() needs the real backends.
 
 iface_root <- function(seed = 5, ...) {
@@ -60,6 +61,11 @@ test_that("spec_apply() touches only what differs, and keeps Stage 1 when twins 
   ## held-out weeks in the regression follow the matching unless set
   expect_null(spec_apply(base, list(match_end = 2))$post$heldout_weeks)
   expect_identical(as.integer(spec_apply(base, list(heldout_weeks = 0))$post$heldout_weeks), 0L)
+  ## a variant on reused twins keeps the base's own setting unless it gives one (NULL = the same as in matching)
+  b2 <- spec_modify(base, "sc.match_end" = 4L, "post.heldout_weeks" = 2L)
+  expect_identical(as.integer(spec_apply(b2, list(sc_from = "abcdef1234", f_Z = moderator_formula("age")))$post$heldout_weeks), 2L)
+  expect_identical(as.integer(spec_apply(b2, list(sc_from = "abcdef1234", heldout_weeks = NULL))$post$heldout_weeks), 4L)
+  expect_identical(as.integer(spec_apply(b2, list(f_Z = moderator_formula("age")))$post$heldout_weeks), 4L)                  # without reuse it follows the matching, as before
 })
 
 test_that("spec_diff() and spec_code() recreate the run id", {
@@ -71,13 +77,61 @@ test_that("spec_diff() and spec_code() recreate the run id", {
   expect_length(spec_diff(v, v), 0L)
   for (b in list(spec_default(), spec_from_design("placebo_shift"), spec_from_design("onboarding_intent")))
     expect_identical(spec_id(do.call(spec_modify, c(list(spec_default()), spec_diff(spec_default(), b)))), spec_id(b))
-  code <- spec_code(v, base = base, root = tempdir())
+  code <- spec_code(v, base = base, root = tempdir(), header = FALSE, check = FALSE)
   lines <- strsplit(code, "\n")[[1]]; e <- new.env(parent = asNamespace("budgetsc"))
   eval(parse(text = paste(lines[seq_len(grep("^run <- run_register", lines) - 1L)], collapse = "\n")), envir = e)
   expect_identical(spec_id(e$spec), spec_id(v)); expect_identical(e$spec$name, "coded")
   ## a base expression that ends in a comment keeps its comma
   code2 <- spec_code(v, base = base, base_code = "spec_two_launch(band = 2L, min_post = 8L)    # the design", root = tempdir())
   expect_silent(parse(text = code2)); expect_match(code2, "min_post = 8L),    # the design", fixed = TRUE)
+  ## the whole script: for another machine's folder, written as given; the check, the workers and the report are lines of their own
+  code3 <- spec_code(v, base = base, root = tempdir(), script_root = "/data/of/another/machine", workers = 3)
+  expect_silent(parse(text = code3)); expect_match(code3, "root <- \"/data/of/another/machine\"", fixed = TRUE); expect_false(grepl(tempdir(), code3, fixed = TRUE))
+  for (piece in c("spec_check(spec, root)", "workers <- 3", "serve_runs(run$id, root = root", "run_report(run$id, root = root)", "packageVersion(\"budgetsc\") >= \"0.7.1\"", paste("# run id", spec_id(v))))
+    expect_match(code3, piece, fixed = TRUE)
+  plain <- spec_code(v, base = base, root = tempdir(), check = FALSE, report = FALSE, header = FALSE)
+  expect_false(grepl("spec_check|run_report|packageVersion", plain))
+})
+
+test_that("a script written where the data are not runs where they are", {
+  laptop <- tempfile(); dir.create(laptop)                                                # neither panel nor runs
+  vm <- iface_root(n_treated = 40, n_later = 60, n_never = 0)
+  env0 <- Sys.getenv("BUDGETSC_ROOT", unset = NA); old <- options(budgetsc.root = NULL)
+  on.exit({ options(old); if (is.na(env0)) Sys.unsetenv("BUDGETSC_ROOT") else Sys.setenv(BUDGETSC_ROOT = env0) }, add = TRUE)
+  run_script <- function(code) { f <- tempfile(tmpdir = laptop, fileext = ".R"); writeLines(code, f); e <- new.env()
+    list(out = utils::capture.output(suppressMessages(source(f, local = e))), env = e) }
+  v <- spec_apply(iface_stub(), list(name = "specified_elsewhere", outcomes = "numarrears", f_Z = moderator_formula(c("age", "gender"))))
+  expect_identical(run_register(v, laptop)$id, spec_id(v))                                 # it can be registered where there are no data: the id is the specification's
+  code <- spec_code(v, root = laptop, script_root = vm)
+  expect_message(spec_check(v, vm), "could not be checked")                               # nothing there yet to look the names up in
+  r1 <- run_script(code); first <- run_load("specified_elsewhere", vm)
+  expect_identical(first$id, spec_id(v)); expect_identical(runs_overview(vm)$state, "finished")
+  expect_true(any(grepl("== specified_elsewhere: script written", r1$out, fixed = TRUE))); expect_true(any(grepl(paste0("== specified_elsewhere [", first$id), r1$out, fixed = TRUE)))
+  ## a Stage 2 variant of a run that only the other machine has, named by its name: twins reused, what is not given is kept
+  code2 <- spec_code_variant("specified_elsewhere", list(name = "variant_elsewhere", f_Z = moderator_formula("age"), notes = ""), script_root = vm)
+  expect_silent(parse(text = code2)); expect_match(code2, "base <- run_load(\"specified_elsewhere\", root)", fixed = TRUE); expect_match(code2, "sc_from = base$id", fixed = TRUE)
+  r2 <- run_script(code2); second <- run_load("variant_elsewhere", vm)
+  expect_identical(second$spec$sc$from, first$id); expect_identical(second$spec$post$outcomes, "numarrears"); expect_identical(second$spec$post$f_Z, "budgetdummy ~ age")
+  expect_identical(second$spec$sample, first$spec$sample); expect_identical(second$spec$post$gibbs, first$spec$post$gibbs)
+  expect_identical(second$id, spec_id(spec_apply(first$spec, list(name = "variant_elsewhere", sc_from = first$id, f_Z = moderator_formula("age")))))
+  expect_setequal(runs_overview(vm)$state, "finished"); expect_true(any(grepl("^run id ", r2$out)))
+  expect_error(spec_code_variant("x", list(name = "y", n_lags = 10)), "not a Stage 2 choice")
+  expect_error(spec_code_variant("", list(name = "y")), "name or id"); expect_error(spec_code_variant("x", list(f_Z = "budgetdummy ~ age")), "needs a name")
+  expect_error(spec_code_variant("x", list(name = "y", f_Z = "budgetdummy ~ age +")), "does not parse")
+  ## the names are checked against the panel of the run whose twins are reused, before anything is registered
+  typo <- spec_code_variant("specified_elsewhere", list(name = "typo_elsewhere", f_Z = moderator_formula(c("age", "no_such_column"))), script_root = vm)
+  expect_error(run_script(typo), "moderator: no_such_column"); expect_false("typo_elsewhere" %in% registry_read(vm)$name)
+  bad <- spec_apply(first$spec, list(name = "typo", sc_from = first$id, outcomes = c("numarrears", "not_a_series"), f_Z = moderator_formula(c("age", "no_such_column"))))
+  ck <- spec_check(bad, vm, error = FALSE, quiet = TRUE)
+  expect_identical(ck$run, "specified_elsewhere"); expect_setequal(ck$unknown$name, c("not_a_series", "no_such_column")); expect_setequal(ck$unknown$role, c("outcome", "moderator"))
+  expect_identical(nrow(spec_check(second, vm, quiet = TRUE)$unknown), 0L)                  # a run is accepted too
+  ## a model with its own twins is checked against a run with the same data, matched series included
+  fresh <- spec_apply(iface_stub(), list(name = "fresh", match_outcomes = c("numarrears", "nor_this_one")))
+  expect_error(spec_check(fresh, vm), "matched series: nor_this_one")
+  expect_message(spec_check(spec_apply(iface_stub(), list(name = "fresh2")), vm), "all names are columns")
+  ## twins that cannot be reused are named before the run is made
+  expect_error(spec_check(spec_modify(bad, "sample.n_lags" = 20L, "post.outcomes" = "numarrears", "post.f_Z" = "budgetdummy ~ age"), vm), "cannot be reused: this specification differs from it in sample")
+  expect_error(spec_check(spec_modify(first$spec, "sc.from" = "0000000000"), vm), "not registered")
 })
 
 test_that("spec_compare() lists the settings in which runs differ", {
@@ -244,6 +298,19 @@ test_that("headline_table() and bayes_tables() agree with summarise_run() (real 
   ## small figures with a title: headings are fitted, nothing fails
   expect_error(save_figure(tempfile(fileext = ".pdf"), function() { plot_gap_path(run, c("numarrears", "total_spend"), main = "a run with a long name for a small figure")
     plot_moderators(bt$moderators, main = "a run with a long name for a small figure") }, width = 3.2, height = 2.6), NA)
+  ## the report: the same tables, printed and on file, with the figures
+  txt <- utils::capture.output(rp <- run_report(run, root, boot = 200L))
+  for (piece in c(paste0("== ", run$name, " [", run$id, "]"), "Headline.", "Moderators.", "Twins.", "Sampler.", "Files: ")) expect_true(any(grepl(piece, txt, fixed = TRUE)), info = piece)
+  expect_equal(rp$headline$effect_mean, h$effect_mean); expect_identical(sort(unique(rp$moderators$term)), sort(unique(bt$moderators$term))); expect_identical(unique(rp$fit$run), run$name)
+  expect_true(all(file.exists(rp$files))); expect_true(all(startsWith(rp$files, file.path(root, "Revision", "app", "reports", run$name))))
+  for (f in c("headline.csv", "_moderators.csv", "_twins_fit.csv", "_sampler.csv", "_gap.png", "_levels.png", "_moderators.png", "_design.png", "_adoption.png", "_weights.png"))
+    expect_true(any(endsWith(rp$files, f)), info = f)
+  quiet <- utils::capture.output(rq <- run_report(run, root, out_dir = file.path(root, "elsewhere"), outcomes = "total_spend", boot = 50L, figures = FALSE, quiet = TRUE))
+  expect_length(quiet, 0L); expect_identical(rq$headline$outcome, "total_spend"); expect_false(any(grepl("\\.png$", rq$files))); expect_identical(rq$dir, file.path(root, "elsewhere"))
+  ## a run with nothing finished is reported as such, not as an error
+  u <- run_register(spec_modify(spec, "name" = "not_run_yet", "post.outcomes" = "numarrears"), root)
+  txt2 <- utils::capture.output(ru <- run_report(c(u$id, run$id), root, boot = 50L, figures = FALSE))
+  expect_identical(ru$unfinished, "not_run_yet"); expect_true(any(grepl("no finished outcome", txt2))); expect_identical(unique(ru$headline$run), run$name)
 })
 
 test_that("figure headings are fitted to the space they have", {
@@ -295,4 +362,48 @@ test_that("the application's server builds, validates and registers a model", {
   ## the registered variant runs and can be read
   res <- serve_runs("from_the_interface", root); expect_true(all(res$ok))
   expect_identical(runs_overview(root)[name == "from_the_interface", state], "finished")
+})
+
+test_that("the application writes scripts for another folder, also for a run it does not have", {
+  skip_if_not_installed("shiny")
+  laptop <- file.path(tempfile(), "specs")                                               # does not exist yet
+  expect_error(run_app(laptop, run = FALSE), "not found")
+  app <- suppressMessages(run_app(laptop, run = FALSE, script_root = "/data/project/")); expect_true(dir.exists(laptop)); expect_s3_class(app, "shiny.appobj")
+  root <- normalizePath(laptop); out <- file.path(root, "Revision", "app")
+  form <- function(session, sp, ...) do.call(session$setInputs, utils::modifyList(list(b_notes = "", b_reuse = FALSE, b_panel = sp$data$panel_file, b_L = 23, b_H = 40, b_hw = 4, b_band = 2, b_min_post = 8,
+    b_match = sp$sc$match_outcomes, b_holdout = sp$sc$holdout_outcomes, b_outcomes = c("numarrears", "total_spend"), b_heldout = TRUE, b_trend = "none", b_fx = "", b_tr_col = "budgetdummy",
+    b_hw_same = TRUE, b_hw_post = 4, b_backend = "scmbayes_gap", b_iter = 2000, b_burn = 1000, b_seed = 1, b_solver = "fw", b_lambda = 0.001,
+    b_max_donors = 1000, b_min_donors = 20, b_augment = "none", b_aug_lambda = NA, b_f_pre = 8, b_f_cats = 10, b_f_budgets = 1, b_f_pct = 0), list(...)))
+  status <- function(output) paste(as.character(output$b_status$html), collapse = "")
+  shiny::testServer(budgetsc:::.app_server(root, out, 10, script_root = "/data/project"), {
+    session$setInputs(refresh = 0, tabs = "Specify", b_script_root = "/data/project", b_script_check = TRUE, b_script_report = TRUE, b_script_workers = 2, b_design = "two_launch", b_load_design = 1)
+    expect_true(elsewhere()); sp <- rv$base$spec
+    form(session, sp, b_name = "made_on_the_laptop", b_mods = c("age", "gender"))
+    bt <- built(); expect_null(bt$error); co <- code_now()
+    expect_match(co, "root <- \"/data/project\"", fixed = TRUE); expect_match(co, "workers <- 2", fixed = TRUE); expect_match(co, paste("# run id", spec_id(bt$spec)), fixed = TRUE)
+    expect_false(grepl("is not under this root", status(output))); expect_match(status(output), "cannot be checked here")
+    session$setInputs(b_save_code = 1); f <- file.path(out, "scripts", "made_on_the_laptop.R"); expect_true(file.exists(f)); expect_match(readLines(f)[5], "/data/project", fixed = TRUE)
+    session$setInputs(b_save_code = 2); expect_false(file.exists(file.path(out, "scripts", "made_on_the_laptop_v2.R")))      # the same model: the same file
+    session$setInputs(b_mods = "age"); session$setInputs(b_save_code = 3); expect_true(file.exists(file.path(out, "scripts", "made_on_the_laptop_v2.R")))   # a changed model: a new file
+    ## registered here, it is a run to start from, and the other folder has to have it
+    session$setInputs(b_register = 1); id <- registry_read(root)[name == "made_on_the_laptop", run_id]; expect_identical(id, spec_id(built()$spec))
+    session$setInputs(b_source = id, b_load_run = 1); form(session, sp, b_name = "built_on_it", b_reuse = TRUE, b_mods = c("age", "income_mean"))
+    expect_match(code_now(), sprintf("run_load(\"%s\", root)$spec", id), fixed = TRUE); expect_match(status(output), "has to be registered in /data/project too")
+    ## a run that only the other folder has: Stage 2 choices only, as a script only
+    session$setInputs(b_remote = "a_run_over_there", b_load_remote = 1)
+    expect_identical(rv$base$remote, "a_run_over_there")
+    form(session, sp, b_name = "variant_over_there", b_keep_out = TRUE, b_keep_fx = TRUE, b_keep_mods = FALSE, b_keep_sampler = TRUE, b_mods = c("age", "income_mean"))
+    bt <- built(); expect_identical(bt$remote, "a_run_over_there"); expect_identical(names(bt$x), c("name", "notes", "f_Z"))
+    co <- code_now(); expect_match(co, "base <- run_load(\"a_run_over_there\", root)", fixed = TRUE); expect_match(co, "f_Z = \"budgetdummy ~ age + income_mean\"", fixed = TRUE)
+    expect_false(grepl("outcomes =|f_X =|n_iter =", co)); expect_match(status(output), "A Stage 2 variant of a_run_over_there")
+    session$setInputs(b_keep_mods = TRUE); expect_match(status(output), "Nothing is changed yet")
+    session$setInputs(b_keep_fx = FALSE, b_trend = "split"); k <- built()$x; expect_identical(k$f_X, first_level_formula(TRUE, "split")); expect_true("heldout_weeks" %in% names(k))
+    session$setInputs(b_keep_out = FALSE, b_outcomes = character(0)); expect_match(built()$error, "Choose at least one outcome")
+    session$setInputs(b_outcomes = "numarrears", b_keep_sampler = FALSE); expect_match(code_now(), "n_iter = 2000L", fixed = TRUE)
+    session$setInputs(b_register = 2); expect_false("variant_over_there" %in% registry_read(root)$name)                    # cannot be registered here
+    session$setInputs(b_save_code = 4); expect_true(file.exists(file.path(out, "scripts", "variant_over_there.R")))
+    expect_silent(parse(file = file.path(out, "scripts", "variant_over_there.R")))
+    ## back to a design: an ordinary model again
+    session$setInputs(b_load_design = 2); expect_null(rv$base$remote)
+  })
 })

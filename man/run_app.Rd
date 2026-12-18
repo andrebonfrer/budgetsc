@@ -11,7 +11,8 @@ run_app(
   port = getOption("shiny.port"),
   launch.browser = getOption("shiny.launch.browser", interactive()),
   refresh = 10,
-  run = TRUE
+  run = TRUE,
+  script_root = NULL
 )
 }
 \arguments{
@@ -27,6 +28,10 @@ from another machine.}
 \item{refresh}{Seconds between automatic refreshes of the Run tab.}
 
 \item{run}{Logical; \code{FALSE} returns the application object without starting it.}
+
+\item{script_root}{Project folder that the scripts written in Specify are for, when it is not \code{root}: the folder on
+the machine that has the data. It is written into the scripts as given and need not exist here; \code{root} is created
+if it does not exist. It can be changed in Specify. See the section below.}
 }
 \value{
 The application object, invisibly once it has been stopped.
@@ -51,8 +56,23 @@ panel and weights) takes a while; the result is stored under the run's \verb{cac
 Needs the \code{shiny} package, which is a suggested, not a required, dependency: machines that only run workers do not
 need it.
 }
+\section{Specifying where the data are not}{
+
+A model can be specified on a machine that has neither the panel nor the runs, and run where they are. Start the
+application on any folder and give \code{script_root}, the project folder of the machine that has the data. Specify then
+writes every model as a script for that folder ("Save the code as a script"); carried over and run with \code{Rscript},
+the script checks the names against the panel (\code{\link[=spec_check]{spec_check()}}), registers the run, fits Stage 1 and Stage 2,
+summarises, and prints and saves the tables and figures (\code{\link[=run_report]{run_report()}}). A run id depends on the specification
+only, so the id shown here is the id the other machine gives. A model can start from a design, from a run registered
+in this folder (which the other machine has to have as well: it does once that run's own script was run there), or,
+as a Stage 2 variant, from a run that only the other machine has, named by its name or id
+(\code{\link[=spec_code_variant]{spec_code_variant()}}). The machine that runs the scripts needs this version of budgetsc and no \code{shiny}.
+}
+
 \examples{
 \dontrun{
 run_app("/nfs/project")
+## on a laptop without the data: specify here, run the saved scripts on the machine that has /nfs/project
+run_app("~/budgetsc_specs", script_root = "/nfs/project")
 }
 }

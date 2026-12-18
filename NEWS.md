@@ -1,3 +1,30 @@
+# budgetsc 0.7.1
+
+Specifying a model where the data are not, and running it where they are.
+
+* `run_app(root, script_root = )`: the interface can be started on any folder, with neither panel nor runs, and write
+  every model as a script for the project folder of another machine ("Save the code as a script" in Specify; the folder
+  can also be set there). `root` is created if it does not exist. A run id depends on the specification only, so the id
+  shown where the model is specified is the id it gets where it runs. The machine that runs the scripts needs this
+  version of budgetsc and no shiny.
+* The script that Specify writes now runs through every stage: it checks the names against the panel, registers the
+  run, fits Stage 1 and Stage 2 (`workers` processes), summarises, and prints and saves the tables and figures. It starts
+  with a comment and a printed line that say when it was written, and requires this version. A changed model saved under
+  the same name gets a new file (`_v2`, `_v3`).
+* A Stage 2 variant of a run that only the other machine has: type its name or id under "1. Start from". Its sample,
+  weeks and matching are taken as they are, with the twins; outcomes, first-level regression, moderators and sampler are
+  each either kept as in that run or set. `spec_code_variant()` writes the script.
+* `spec_check()`: looks up the matched series, outcomes and moderators of a specification in the panel copy of a run
+  that has one (the run whose twins are reused, else the most recent run with the same data), and stops with the names
+  it did not find. For a run that reuses twins it also checks that the source is registered and has the same Stage 1.
+* `run_report()`: for one or several runs, the headline table with model-free intervals, the moderator table, the fit of
+  the twins with the held-out test, the sampler checks and the figures, printed and saved under
+  `<root>/Revision/app/reports/`. A run that is not finished is reported with its failed jobs.
+* `spec_code()` gains `script_root`, `check`, `report`, `workers` and `header`.
+* `spec_apply()`: a variant on reused twins (`sc_from`) that does not give `heldout_weeks` keeps the base's own setting;
+  before, it was reset to the held-out weeks of matching.
+* The panel file in Specify can be typed, since a folder without data has no file to list.
+
 # budgetsc 0.7.0
 
 A Shiny interface to the whole workflow, and the functions behind it. Existing specs, run ids and results are unchanged;

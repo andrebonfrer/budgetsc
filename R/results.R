@@ -599,5 +599,101 @@ runs_overview <- function(root = NULL, stale_after = 3 * 3600) {
   out[]
 }
 
-utils::globalVariables(c("cid", "x", "quantity", "n_adopters", "treat_wID", "flag", "ess", "split_z", "outcome", "state", "sc_state",
+#' Results of runs in the console and on file
+#'
+#' What the interface shows, made by one call, for a script that runs where the interface is not open: the headline
+#' table of the runs and, for every run, its moderator table, the fit of its twins with the held-out test, the sampler
+#' checks and the figures. Tables are printed and saved as csv, md and tex; figures are saved as png. A run that is
+#' not finished is reported with the state of its jobs and the error of any job that failed.
+#' @param runs Run names or ids, or a run.
+#' @param root Project root.
+#' @param out_dir Folder to write to; default `<root>/Revision/app/reports/<name of the first run>`.
+#' @param outcomes Outcomes to report; default all that are estimated.
+#' @param boot Bootstrap replications of the model-free intervals.
+#' @param figures Logical; save the figures (gap by event week, levels, moderators, design, adoption, donor weights).
+#' @param quiet Logical; print nothing.
+#' @return Invisibly, a list: `headline` (see [headline_table()]), `moderators`, `fit` and `sampler` (data.tables over
+#'   the runs, with a `run` column), `unfinished` (names of the runs left out), `files` and `dir`.
+#' @seealso [headline_table()], [bayes_tables()], [fit_quality()], [plot_gap_path()]
+#' @export
+run_report <- function(runs, root = NULL, out_dir = NULL, outcomes = NULL, boot = 1000L, figures = TRUE, quiet = FALSE) {
+  root <- bsc_root(root); rl <- lapply(if (inherits(runs, "bsc_run")) list(runs) else as.list(runs), .as_run, root = root); rl <- rl[!duplicated(vapply(rl, function(r) r$id, ""))]
+  say <- function(...) if (!quiet) cat(..., "\n", sep = "")
+  show <- function(d) if (!quiet) { op <- options(width = 250L); on.exit(options(op)); print(data.table::as.data.table(d), row.names = FALSE, nrows = 1000L, class = FALSE, trunc.cols = FALSE, print.keys = FALSE) }
+  safe <- function(s) gsub("[^A-Za-z0-9_.-]", "_", s)
+  est <- function(r) { o <- as.character(r$spec$post$outcomes); o <- o[file.exists(file.path(r$dir, "post", paste0(o, ".rds")))]; if (is.null(outcomes)) o else intersect(o, outcomes) }
+  has <- vapply(rl, function(r) length(est(r)) > 0L, TRUE)
+  for (r in rl[!has]) {                                                                 # nothing to show: say where it stands
+    jt <- tryCatch(as.data.frame(rbind(job_table(r, "sc"), job_table(r, "post"))), error = function(e) NULL)
+    say("\n== ", r$name, " [", r$id, "]: no finished outcome ==")
+    if (!is.null(jt) && nrow(jt)) { say("Jobs: ", paste(sprintf("%s %s", names(table(jt$state)), as.integer(table(jt$state))), collapse = ", "))
+      for (i in which(jt$state == "failed")) { f <- .job_failed_file(r, jt$stage[i], jt$job[i]); l <- if (file.exists(f)) readLines(f, warn = FALSE) else character(0)
+        say("  failed: ", jt$stage[i], " ", jt$job[i], if (length(l) > 2L) paste0(": ", paste(l[-(1:2)], collapse = " ")) else "") } }
+  }
+  fin <- rl[has]; res <- list(headline = NULL, moderators = NULL, fit = NULL, sampler = NULL, unfinished = vapply(rl[!has], function(r) r$name, ""), files = character(0), dir = NA_character_)
+  if (!length(fin)) return(invisible(res))
+  out_dir <- out_dir %||% file.path(root, "Revision", "app", "reports", paste0(safe(fin[[1]]$name), if (length(fin) > 1L) sprintf("_and_%d_more", length(fin) - 1L) else ""))
+  dir.create(out_dir, recursive = TRUE, showWarnings = FALSE); files <- character(0)
+  keep <- function(d, stem, title) files <<- c(files, .save_table(d, out_dir, stem, title))
+  fig <- function(stem, draw, width = 9, height = 5.5) {
+    f <- tryCatch(save_figure(file.path(out_dir, paste0(stem, ".png")), draw, width = width, height = height), error = function(e) { say("  figure ", stem, " not made: ", conditionMessage(e)); NULL })
+    if (!is.null(f)) files <<- c(files, f)
+  }
+  ids <- vapply(fin, function(r) r$id, "")
+  h <- headline_table(ids, root = root, outcomes = outcomes, boot = boot, cache = TRUE); res$headline <- h
+  if (nrow(h)) keep(h, "headline", "Headline effects")
+  mods <- list(); fits <- list(); sams <- list()
+  for (r in fin) {
+    o <- est(r); hr <- .rows(h, h$run_id == r$id); tag <- safe(r$name)
+    say("\n== ", r$name, " [", r$id, "]: ", design_label(r$spec), "; first level: ", first_level_label(r$spec$post$f_X), "; ", if (nrow(hr)) hr$adopters[1] else "?", " adopters ==")
+    left <- setdiff(as.character(r$spec$post$outcomes), o); if (length(left) && is.null(outcomes)) say("Not finished: ", paste(left, collapse = ", "))
+    if (nrow(hr)) {
+      t <- headline_layout(hr, "run", which = hr$run[1])
+      say("\nHeadline. effect_*: posterior mean and median of the effect across adopters [95% credible interval]. free_*: model-free, the post (or held-out) gap minus the\n",
+          "matched-week gap [95% bootstrap interval]. ", if ("heldout_shift" %in% names(t)) "heldout_shift: the gap in the held-out weeks; net_of_heldout: the effect minus that shift. " else "",
+          "* = the interval excludes 0.\nThe posterior intervals are too narrow to serve as standard errors: read them beside the model-free ones.")
+      show(t)
+    }
+    bt <- tryCatch(bayes_tables(r, o, what = c("moderators", "sampler"), cache = TRUE), error = function(e) { say("  tables of the draws not read: ", conditionMessage(e)); NULL })
+    m <- bt$moderators
+    if (!is.null(m) && nrow(m)) {
+      say("\nModerators. Posterior mean (sd) of the second-level coefficients; * = the 95% interval excludes 0.")
+      show(gamma_layout(m)); keep(gamma_layout(m), paste0(tag, "_moderators"), paste("Moderators:", r$name)); keep(m, paste0(tag, "_moderators_long"), NULL)
+      mods[[r$id]] <- cbind(run = r$name, m)
+    }
+    fq <- tryCatch(fit_quality(r, cache = TRUE), error = function(e) { say("  fit of the twins not read: ", conditionMessage(e)); NULL })
+    if (!is.null(fq) && nrow(fq)) {
+      say("\nTwins. avg_gap_pct: the average gap in the matched weeks as % of the level; heldout_*: mean gap in the held-out weeks and its t-test across adopters.")
+      cols <- intersect(c("outcome", "matched", "adopters", "level", "avg_gap_pct", "heldout_weeks", "heldout_gap", "heldout_se", "heldout_t", "heldout_p", "post_gap"), names(fq))
+      t <- data.table::copy(fq[, cols, with = FALSE]); num <- names(t)[vapply(t, is.double, TRUE)]; for (v in num) data.table::set(t, j = v, value = .sg(t[[v]], 4L))
+      show(t); keep(fq, paste0(tag, "_twins_fit"), paste("Twins:", r$name)); fits[[r$id]] <- cbind(run = r$name, fq)
+    }
+    s <- bt$sampler
+    if (!is.null(s) && nrow(s)) {
+      fl <- s[, .(quantities = .N, flagged = sum(flag %in% TRUE), min_ess = round(min(ess, na.rm = TRUE))), by = outcome]
+      say("\nSampler. Flagged = effective sample size below 200, or the two halves of the chain differ (|z| above 2).")
+      show(fl); keep(s, paste0(tag, "_sampler"), paste("Sampler:", r$name)); sams[[r$id]] <- cbind(run = r$name, s)
+    }
+    if (isTRUE(figures)) {
+      hgt <- max(4.2, 1 + 2.5 * .grid_dims(length(o))[1])
+      p <- tryCatch(gap_path(r, o, demean = TRUE, fitted = TRUE, cache = TRUE), error = function(e) NULL)
+      if (!is.null(p)) { fig(paste0(tag, "_gap"), function() plot_gap_path(path = p, outcomes = o, demean = TRUE, main = r$name), height = hgt)
+        fig(paste0(tag, "_levels"), function() plot_gap_path(path = p, outcomes = o, demean = TRUE, fitted = FALSE, levels = TRUE, main = r$name), height = hgt) }
+      if (!is.null(m) && any(m$term != "(Intercept)")) fig(paste0(tag, "_moderators"), function() plot_moderators(m, main = r$name), height = max(4.2, 1 + (0.9 + 0.17 * length(unique(m$term))) * ceiling(length(unique(m$outcome)) / 5)))
+      fig(paste0(tag, "_design"), function() plot_design(r)); fig(paste0(tag, "_adoption"), function() plot_adoption(r), height = 4.2)
+      fig(paste0(tag, "_weights"), function() plot_weights(ws = weight_summary(r, cache = TRUE)), height = 4.2)
+    }
+  }
+  if (length(fin) > 1L && nrow(h)) {
+    say("\n== At a glance: posterior mean / posterior median / model-free mean / model-free median; * = the posterior interval of the mean excludes 0 ==")
+    g <- headline_layout(h, "glance"); show(g); keep(g, "headline_at_a_glance", "Headline at a glance")
+    if (isTRUE(figures)) for (oo in unique(h$outcome)) fig(paste0("headline_", safe(oo)), function() plot_headline(h, oo), height = 1.6 + 0.36 * length(fin))
+  }
+  say("\nFiles: ", length(files), " under ", out_dir)
+  res$moderators <- if (length(mods)) data.table::rbindlist(mods, fill = TRUE) else NULL; res$fit <- if (length(fits)) data.table::rbindlist(fits, fill = TRUE) else NULL
+  res$sampler <- if (length(sams)) data.table::rbindlist(sams, fill = TRUE) else NULL; res$files <- files; res$dir <- out_dir
+  invisible(res)
+}
+
+utils::globalVariables(c("cid", "x", "quantity", "quantities", "flagged", "min_ess", "n_adopters", "treat_wID", "flag", "ess", "split_z", "outcome", "state", "sc_state",
                          "post_failed", "post_running", "post_pending", "post_stale", "post_done", "outcomes", "created"))

@@ -12,8 +12,8 @@ spec_apply(base, x)
 \item{x}{Named list of choices; any element may be absent. Stage 1: \code{panel_file}, \code{n_lags}, \code{n_leads}, \code{match_end}
 (held-out weeks), \code{match_outcomes}, \code{holdout_outcomes}, \code{band}, \code{min_post}, \code{min_eligible_donors}, \code{max_donors},
 \code{solver}, \code{lambda}, \code{augment} (\code{"none"} or \code{"ridge"}), \code{augment_lambda} (\code{NA} = tuned), \code{filters} (list). Stage 2:
-\code{outcomes}, \code{f_X}, \code{f_Z}, \code{tr_col}, \code{heldout_weeks} (\code{NULL} = as matched), \code{backend}, \code{n_iter}, \code{burn_in}, \code{seed}.
-Also \code{name}, \code{notes}, \code{sc_from}.}
+\code{outcomes}, \code{f_X}, \code{f_Z}, \code{tr_col}, \code{heldout_weeks} (\code{NULL} = as matched; left out together with a \code{sc_from}, the
+base's own setting is kept), \code{backend}, \code{n_iter}, \code{burn_in}, \code{seed}. Also \code{name}, \code{notes}, \code{sc_from}.}
 }
 \value{
 The validated \code{bsc_spec}.

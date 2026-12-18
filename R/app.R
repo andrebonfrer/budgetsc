@@ -73,7 +73,8 @@
 body { font-size: 14px; }
 .bsc-head { background: #f6f7f9; border-bottom: 1px solid #dfe3e8; padding: 8px 14px 2px 14px; margin: -20px -15px 14px -15px; }
 .bsc-head .form-group { margin-bottom: 6px; }
-.bsc-root { color: #666; font-size: 12px; padding-top: 4px; word-break: break-all; }
+.bsc-root { color: #666; font-size: 12px; padding-top: 4px; word-break: break-word; overflow-wrap: anywhere; }
+.bsc-root span { white-space: pre-line; }
 .bsc-wrap { overflow-x: auto; max-height: 560px; overflow-y: auto; border: 1px solid #e3e6ea; margin-bottom: 8px; }
 table.bsc-table { border-collapse: collapse; width: 100%; font-size: 12.5px; }
 table.bsc-table th { position: sticky; top: 0; background: #eef1f5; text-align: left; padding: 5px 8px; cursor: pointer; white-space: nowrap; border-bottom: 1px solid #cfd5dc; user-select: none; }
@@ -138,7 +139,7 @@ document.addEventListener('click', function(e) {
               "Moderator coefficients" = "moderators", "Headline effect across the runs in view" = "headline", "Customers by month of first budget" = "adoption",
               "Design: which weeks are used" = "design", "Donor weights" = "weights", "Sampler trace" = "trace")
 
-.app_ui <- function(root, title = "budgetsc") {
+.app_ui <- function(root, title = "budgetsc", script_root = NULL) {
   tags <- shiny::tags; col <- shiny::column; row <- shiny::fluidRow
   sec <- function(title, ..., open = FALSE) if (open) tags$details(class = "bsc-sec", open = NA, tags$summary(title), ...) else tags$details(class = "bsc-sec", tags$summary(title), ...)
   note <- function(...) tags$p(class = "bsc-note", ...)
@@ -175,21 +176,26 @@ document.addEventListener('click', function(e) {
           tags$h5(style = "margin-top: 0;", "1. Start from"),
           row(col(6, shiny::selectInput("b_design", "A design", stats::setNames(pres$design, pres$label), width = "100%")), col(6, tags$div(style = "padding-top: 25px;", shiny::actionButton("b_load_design", "Start from this design")))),
           row(col(6, sel("b_source", "or a registered run", multiple = FALSE, placeholder = "Choose a run")), col(6, tags$div(style = "padding-top: 25px;", shiny::actionButton("b_load_run", "Start from this run")))),
+          shiny::conditionalPanel("output.b_elsewhere",
+            row(col(6, shiny::textInput("b_remote", "or a run that only the other folder has: its name or id", width = "100%")),
+                col(6, tags$div(style = "padding-top: 25px;", shiny::actionButton("b_load_remote", "Stage 2 variant of that run"))))),
           shiny::uiOutput("b_base_line"),
-          shiny::checkboxInput("b_reuse", "Reuse this run's twins: keep its sample, Stage 1 and panel, change Stage 2 only (sections 5 to 8)", FALSE, width = "100%")),
+          shiny::conditionalPanel("!output.b_remote_on", shiny::checkboxInput("b_reuse", "Reuse this run's twins: keep its sample, Stage 1 and panel, change Stage 2 only (sections 5 to 8)", FALSE, width = "100%"))),
         sec("2. Name", open = TRUE,
           row(col(6, shiny::textInput("b_name", "Run name", width = "100%")), col(6, shiny::textInput("b_notes", "Notes (free text)", width = "100%")))),
         sec("3. Sample and weeks", open = TRUE,
+          shiny::conditionalPanel("output.b_remote_on", tags$p(class = "bsc-warn", "Not used for this variant: the sample, weeks and matching are those of the run it builds on.")),
           row(col(4, shiny::numericInput("b_L", "Pre-weeks (L)", 23, min = 2, step = 1)), col(4, shiny::numericInput("b_hw", "of which held out of matching", 4, min = 0, step = 1)),
               col(4, shiny::numericInput("b_H", "Post-weeks (H)", 40, min = 1, step = 1))),
           note("Twins are matched on pre-weeks -L to -(held-out + 1). The held-out weeks just before adoption are not matched: a gap there is a test of the twins, or a sign that something moved before the budget."),
           row(col(4, shiny::numericInput("b_band", "Donor band, weeks (two-launch, onboarding intent; empty = none)", 2, min = 0, step = 1)),
               col(4, shiny::numericInput("b_min_post", "Minimum post-weeks before the mask (two-launch, masked)", 8, min = 1, step = 1)),
-              col(4, shiny::selectInput("b_panel", "Panel file", "Processed/analysis_panel.rds", width = "100%"))),
+              col(4, sel("b_panel", "Panel file (a name can be typed)", multiple = FALSE, create = TRUE, choices = "Processed/analysis_panel.rds", selected = "Processed/analysis_panel.rds"))),
           sec("Sample filters",
             row(col(3, shiny::numericInput("b_f_pre", "Min. pre-weeks observed", 8, min = 0)), col(3, shiny::numericInput("b_f_cats", "Min. spending categories", 10, min = 0)),
                 col(3, shiny::numericInput("b_f_budgets", "Min. budget categories", 1, min = 0)), col(3, shiny::numericInput("b_f_pct", "Min. spend / income", 0, min = 0, step = 0.05))))),
         sec("4. Matching: the series the twins are built on (Stage 1)", open = TRUE,
+          shiny::conditionalPanel("output.b_remote_on", tags$p(class = "bsc-warn", "Not used for this variant: the sample, weeks and matching are those of the run it builds on.")),
           row(col(8, shiny::selectInput("b_match_set", "Take a matching set", "", width = "100%")), col(4, tags$div(style = "padding-top: 25px;", shiny::actionButton("b_match_apply", "Use this set")))),
           sel("b_match", "Series matched", create = TRUE),
           sel("b_holdout", "Series kept out of matching as negative controls", create = TRUE),
@@ -199,11 +205,13 @@ document.addEventListener('click', function(e) {
             row(col(4, shiny::selectInput("b_augment", "Ridge augmentation", c("None: simplex weights" = "none", "Ridge-augmented weights" = "ridge"))),
                 col(4, shiny::numericInput("b_aug_lambda", "Relative ridge penalty (empty = tuned)", NULL, min = 0, step = 0.1))))),
         sec("5. Outcomes (Stage 2)", open = TRUE,
+          shiny::conditionalPanel("output.b_remote_on", shiny::checkboxInput("b_keep_out", "Keep the outcomes of the run it builds on", TRUE, width = "100%")),
           row(col(8, shiny::selectInput("b_out_set", "Take a set of outcomes", c("", "Wellbeing: arrears, liquidity deficit, income share" = "fwb", "Wellbeing, sign-ins and total spend" = "fwb5", "Every matched series" = "matched"), width = "100%")),
               col(4, tags$div(style = "padding-top: 25px;", shiny::actionButton("b_out_apply", "Use this set")))),
           sel("b_outcomes", "Outcomes", create = TRUE),
           note("Any weekly series of the panel can be an outcome, matched or not. One Stage 2 job runs per outcome.")),
         sec("6. Regression of the gap, per adopter (first level)", open = TRUE,
+          shiny::conditionalPanel("output.b_remote_on", shiny::checkboxInput("b_keep_fx", "Keep the first-level regression of the run it builds on", TRUE, width = "100%")),
           shiny::checkboxInput("b_heldout", "Include the held-out shift: the gap in the held-out weeks gets its own term", TRUE, width = "100%"),
           shiny::selectInput("b_trend", "Trend", .TREND_CHOICES, width = "100%"),
           shiny::conditionalPanel("input.b_trend == 'custom'", shiny::textInput("b_fx", "First-level formula", "~ 1 + budgetdummy", width = "100%"),
@@ -212,11 +220,13 @@ document.addEventListener('click', function(e) {
           row(col(6, shiny::checkboxInput("b_hw_same", "Held-out weeks in the regression: the same as in matching", TRUE, width = "100%")),
               col(6, shiny::conditionalPanel("!input.b_hw_same", shiny::numericInput("b_hw_post", "Held-out weeks in the regression", 4, min = 0, step = 1))))),
         sec("7. Moderators of the effect (second level)", open = TRUE,
+          shiny::conditionalPanel("output.b_remote_on", shiny::checkboxInput("b_keep_mods", "Keep the moderators of the run it builds on", TRUE, width = "100%")),
           row(col(8, shiny::selectInput("b_mod_set", "Take a moderator set from a registered run", "", width = "100%")), col(4, tags$div(style = "padding-top: 25px;", shiny::actionButton("b_mod_apply", "Use this set")))),
           sel("b_mods", "Moderators (none = intercept only). Type a term to add it, for example I(log(income_mean)) or factor(frequency)", create = TRUE),
           note("Continuous moderators are standardised, so a coefficient is the change in the effect per one sd. Adopters with a missing moderator are left out of Stage 2. ",
                "A moderator that a script computed into one run's own copy of the panel (a budget ratio, an outcome's own pre-period level) is there for runs that reuse that run's twins, not for a new fit.")),
         sec("8. Sampler",
+          shiny::conditionalPanel("output.b_remote_on", shiny::checkboxInput("b_keep_sampler", "Keep the sampler settings of the run it builds on", TRUE, width = "100%")),
           row(col(3, shiny::selectInput("b_backend", "Second stage", c("Gap regression, adopters only" = "scmbayes_gap", "Levels, weighted" = "scmbayes", "Stand-in (dry run)" = "stub"))),
               col(3, shiny::numericInput("b_iter", "Iterations", 2000, min = 100, step = 500)), col(3, shiny::numericInput("b_burn", "Burn-in", 1000, min = 0, step = 500)), col(3, shiny::numericInput("b_seed", "Seed", 1, min = 1)))),
         sec("Variables in the panel",
@@ -225,8 +235,14 @@ document.addEventListener('click', function(e) {
       col(5, tags$div(class = "bsc-sticky",
         tags$div(class = "bsc-box", tags$h5(style = "margin-top: 0;", "This model"), shiny::uiOutput("b_status"),
           shiny::actionButton("b_register", "Register this run", class = "btn-primary"), shiny::actionButton("b_register_run", "Register and go to Run"),
-          shiny::actionButton("b_save_code", "Save the code as a script")),
-        tags$h5("R code"), note("The same model as a script. Running it gives the same run id."), shiny::uiOutput("b_code")))))
+          shiny::actionButton("b_save_code", "Save the code as a script"),
+          tags$details(class = "bsc-sec", style = "margin-top: 8px;", open = if (is.null(script_root)) NULL else NA, tags$summary("The script: where it will run and what it does"),
+            shiny::textInput("b_script_root", "Project folder where the script will run", value = script_root %||% root, width = "100%"),
+            note("Leave this machine's folder to run the script here. Give the folder of another machine to specify a model here, where the data are not, and run it there: the script is saved here and you carry it over."),
+            row(col(4, shiny::numericInput("b_script_workers", "Processes for Stage 2", 1, min = 1, step = 1)),
+                col(8, shiny::checkboxInput("b_script_check", "Check the names against the panel before fitting", TRUE, width = "100%"),
+                       shiny::checkboxInput("b_script_report", "End with the tables and figures (run_report)", TRUE, width = "100%"))))),
+        tags$h5("R code"), note("The same model as a script: it registers the run, fits Stage 1 and Stage 2, summarises and reports. Running it gives the same run id."), shiny::uiOutput("b_code")))))
 
   tab_run <- shiny::tabPanel("Run",
     row(
@@ -337,16 +353,27 @@ document.addEventListener('click', function(e) {
         tags$li("With a two-sided trend the effect is the jump at adoption, not the average post effect."),
         tags$li("A held-out shift that is as large as the effect says the gap opened before the budget was set."),
         tags$li("Where a design masks post weeks, late event weeks rest on few adopters; the gap figure draws them faint.")),
+      tags$h4("Away from the data"),
+      tags$p("A model can be specified on a machine that has neither the panel nor the runs. Start the interface there on any folder with ",
+             tags$code("run_app(\"~/budgetsc_specs\", script_root = \"/nfs/project\")"), ", or set the folder under \"The script\" in Specify. ",
+             "\"Save the code as a script\" then writes the model for that folder. Carried over and run with ", tags$code("Rscript"), ", the script checks the names against the panel, registers the run, ",
+             "fits Stage 1 and Stage 2, summarises, and prints and saves the tables and figures. The run id shown here is the id it gets there."),
+      tags$ul(
+        tags$li("Start from a design for a model with its own twins."),
+        tags$li("Start from a run registered in this folder to build on a model you specified here before. Its script has to be run on the other machine first."),
+        tags$li("For a run that only the other machine has, type its name under \"1. Start from\" and press \"Stage 2 variant of that run\". Its sample, weeks and matching are taken as they are; you choose what to change in Stage 2."),
+        tags$li("The names of series and moderators cannot be checked here. The script checks them before anything is fitted, and stops with the names it did not find."),
+        tags$li("The machine that runs the scripts needs the same version of budgetsc, and no Shiny.")),
       tags$h4("From a script"),
-      tags$p("Everything here is a function of the package: ", tags$code("spec_from_design()"), ", ", tags$code("spec_apply()"), ", ", tags$code("spec_code()"), ", ", tags$code("worker_launch()"), ", ", tags$code("serve_runs()"), ", ",
+      tags$p("Everything here is a function of the package: ", tags$code("spec_from_design()"), ", ", tags$code("spec_apply()"), ", ", tags$code("spec_code()"), ", ", tags$code("spec_code_variant()"), ", ", tags$code("spec_check()"), ", ", tags$code("worker_launch()"), ", ", tags$code("serve_runs()"), ", ", tags$code("run_report()"), ", ",
              tags$code("runs_overview()"), ", ", tags$code("headline_table()"), ", ", tags$code("bayes_tables()"), ", ", tags$code("gamma_layout()"), ", ", tags$code("fit_quality()"), ", ", tags$code("gap_path()"), " and the ", tags$code("plot_*()"), " functions.")))
 
   shiny::navbarPage(title, id = "tabs", header = tags$div(tags$head(tags$style(shiny::HTML(.APP_CSS)), tags$script(shiny::HTML(.APP_JS))), header),
                     tab_runs, tab_spec, tab_run, tab_head, tab_mod, tab_diag, tab_fig, tab_help)
 }
 
-.app_server <- function(root, out_dir, refresh = 10) {
-  force(root); force(out_dir)
+.app_server <- function(root, out_dir, refresh = 10, script_root = NULL) {
+  force(root); force(out_dir); force(script_root)
   function(input, output, session) {
     tags <- shiny::tags
     rv <- shiny::reactiveValues(tick = 0, base = NULL, cat = NULL, cols = NULL, headline = NULL, h_saved = NULL, bayes = list(), bayes_all = NULL, m_saved = NULL,
@@ -374,7 +401,12 @@ document.addEventListener('click', function(e) {
       vapply(ov$run_id, function(id) tryCatch(.model_id(readRDS(file.path(runs_root(root), id, "spec.rds"))), error = function(e) NA_character_), "") })
     twin_of <- function(spec) { ov <- overview(); m <- model_ids(); k <- which(m == .model_id(spec)); if (length(k)) ov[k[1]] else NULL }
 
-    output$root_line <- shiny::renderText(sprintf("%s  |  budgetsc %s on %s", root, as.character(utils::packageVersion("budgetsc")), .host_label()))
+    ## the project folder the scripts are written for; "elsewhere" when it is not this machine's root
+    sr <- shiny::reactive({ v <- trimws(input$b_script_root %||% script_root %||% ""); v <- sub("(.)[/\\\\]+$", "\\1", v); if (nzchar(v)) v else root })
+    elsewhere <- shiny::reactive(!identical(sr(), root) && !identical(normalizePath(sr(), mustWork = FALSE), root))
+    output$b_elsewhere <- shiny::reactive(elsewhere()); shiny::outputOptions(output, "b_elsewhere", suspendWhenHidden = FALSE)
+    output$b_remote_on <- shiny::reactive(!is.null(rv$base$remote)); shiny::outputOptions(output, "b_remote_on", suspendWhenHidden = FALSE)
+    output$root_line <- shiny::renderText(sprintf("%s  |  budgetsc %s on %s%s", root, as.character(utils::packageVersion("budgetsc")), .host_label(), if (elsewhere()) paste0("\nscripts for ", sr()) else ""))
     output$out_line <- shiny::renderText(out_dir)
 
     shiny::observe({
@@ -467,7 +499,7 @@ document.addEventListener('click', function(e) {
       up_n("b_L", as.integer(spec$sample$n_lags)); up_n("b_H", as.integer(spec$sample$n_leads)); up_n("b_hw", me)
       up_n("b_band", spec$sc$donor_band); up_n("b_min_post", spec$sample$two_launch$min_post %||% spec$sample$later_adopters$min_post %||% 8L)
       pf <- sort(unique(c(spec$data$panel_file, file.path("Processed", list.files(file.path(root, "Processed"), pattern = "\\.rds$")))))
-      shiny::updateSelectInput(session, "b_panel", choices = pf, selected = spec$data$panel_file)
+      shiny::updateSelectizeInput(session, "b_panel", choices = pf, selected = spec$data$panel_file)
       f <- spec$sample$filters; up_n("b_f_pre", f$min_pre_weeks); up_n("b_f_cats", f$min_cats); up_n("b_f_budgets", f$n_budgets_min); up_n("b_f_pct", f$pct_income_thresh)
       shiny::updateSelectizeInput(session, "b_match", choices = series, selected = spec$sc$match_outcomes)
       shiny::updateSelectizeInput(session, "b_holdout", choices = series, selected = spec$sc$holdout_outcomes)
@@ -490,12 +522,20 @@ document.addEventListener('click', function(e) {
       rv$cols <- if (!is.null(hit) && file.exists(pf) && identical(hit$stamp, .stamp(pf))) hit$value else NULL          # columns read earlier, if still current
       set_base(run$spec, sprintf("run_load(\"%s\", root)$spec    # %s", run$id, run$name), paste0("the run ", run$name), run) }
     on(input$b_load_design, load_design(input$b_design))
+    ## a run this machine does not have: only its name is known, so only Stage 2 choices can be made, and only as a script
+    on(input$b_load_remote, { nm <- trimws(input$b_remote %||% ""); if (!nzchar(nm)) return(notify("Type the name or id of the run as it is registered in the other folder.", "warning"))
+      b <- shiny::isolate(rv$base); s <- if (is.null(b)) try_or(spec_from_design(input$b_design), "design") else b$spec; if (is.null(s)) return()
+      rv$cols <- NULL; set_base(s, NULL, sprintf("the run %s in %s", nm, shiny::isolate(sr())), NULL); rv$base$remote <- nm
+      shiny::updateTextInput(session, "b_name", value = paste0(sub("^.*/", "", nm), "_b")); shiny::updateCheckboxInput(session, "b_reuse", value = FALSE)
+      for (k in c("b_keep_out", "b_keep_fx", "b_keep_mods", "b_keep_sampler")) shiny::updateCheckboxInput(session, k, value = TRUE) })
     on(input$b_load_run, load_run(input$b_source))
     on(input$detail_to_builder, { if (is.null(detail())) return(); shiny::updateSelectizeInput(session, "b_source", selected = input$detail_run); load_run(input$detail_run)
       shiny::updateNavbarPage(session, "tabs", selected = "Specify") })
     shiny::observe({ if (is.null(shiny::isolate(rv$base))) load_design("two_launch") })          # a starting point, once
 
     output$b_base_line <- shiny::renderUI({ b <- rv$base; if (is.null(b)) return(NULL); pr <- design_presets(); i <- match(design_key(b$spec), pr$design)
+      if (!is.null(b$remote)) return(tags$p(class = "bsc-note", tags$b("Starting point: "), paste0(trimws(b$label), ". This machine does not have that run, so its sample, weeks and matching cannot be shown or changed: ",
+        "the script takes them, with the twins, as they are there. Choose below what to change in Stage 2; everything kept is as in that run.")))
       tags$p(class = "bsc-note", tags$b("Starting point: "), paste0(trimws(b$label), ". ", if (!is.na(i)) sprintf("Treated: %s. Donors: %s. Note: %s.", pr$treated[i], pr$donors[i], pr$needs[i]) else "")) })
     design_key <- function(sp) { d <- sp$sample$design
       if (identical(d, "later_adopters")) { if (isTRUE(sp$sample$later_adopters$mask)) "later_adopters_masked" else if (identical(sp$sample$cohort, "pilot")) "pilot_later_adopters" else "later_adopters" }
@@ -532,24 +572,49 @@ document.addEventListener('click', function(e) {
            backend = input$b_backend, n_iter = n(input$b_iter), burn_in = n(input$b_burn), seed = n(input$b_seed))
     })
     built <- shiny::reactive({ b <- rv$base; shiny::req(b); x <- choices()
+      if (!is.null(b$remote)) {
+        k <- list(name = x$name, notes = x$notes)
+        if (!isTRUE(input$b_keep_out)) { if (!length(x$outcomes)) return(list(error = "Choose at least one outcome, or keep the outcomes of the run.")); k$outcomes <- x$outcomes }
+        if (!isTRUE(input$b_keep_fx)) { k$f_X <- x$f_X; if (!identical(x$tr_col, "budgetdummy")) k$tr_col <- x$tr_col; k["heldout_weeks"] <- list(x$heldout_weeks) }
+        if (!isTRUE(input$b_keep_mods)) k$f_Z <- x$f_Z
+        if (!isTRUE(input$b_keep_sampler)) k <- c(k, Filter(Negate(is.null), list(backend = x$backend, n_iter = x$n_iter, burn_in = x$burn_in, seed = x$seed)))
+        if (!nzchar(k$name)) return(list(error = "Give the new run a name."))
+        if (!is.null(k$f_X) && is.null(.fx_terms(k$f_X))) return(list(error = paste("The first-level formula does not parse:", k$f_X)))
+        return(list(remote = b$remote, x = k))
+      }
       if (!length(x$match_outcomes) && !is.character(x$sc_from)) return(list(error = "Choose at least one series to match on."))
       tryCatch(list(spec = spec_apply(b$spec, x), x = x), error = function(e) list(error = conditionMessage(e))) })
     output$b_status <- shiny::renderUI({
       bt <- built(); ov <- overview(); b <- rv$base
       if (!is.null(bt$error)) return(tags$div(tags$p(class = "bsc-bad", "Not valid yet"), tags$pre(class = "bsc-code", bt$error)))
-      sp <- bt$spec; id <- spec_id(sp); dup <- twin_of(sp); x <- bt$x
+      if (!is.null(bt$remote)) { k <- bt$x; as_run <- paste("as in", bt$remote); nset <- length(setdiff(names(k), c("name", "notes")))
+        return(tags$div(
+          tags$p(class = "bsc-ok", sprintf("A Stage 2 variant of %s, to run in %s.", bt$remote, sr())),
+          tags$ul(style = "padding-left: 18px;",
+            tags$li(sprintf("Stage 1: the sample, panel and twins of %s, as they are there", bt$remote)),
+            tags$li("Outcomes: ", if (is.null(k$outcomes)) as_run else paste(k$outcomes, collapse = ", ")),
+            tags$li("First level: ", if (is.null(k$f_X)) as_run else shiny::tagList(tags$code(k$f_X), sprintf(" (%s)", first_level_label(k$f_X)))),
+            tags$li("Second level: ", if (is.null(k$f_Z)) as_run else shiny::tagList(tags$code(k$f_Z), sprintf(" (%d moderator terms)", length(moderator_terms(k$f_Z))))),
+            tags$li("Sampler: ", if (is.null(k$n_iter) && is.null(k$backend)) as_run else sprintf("%s iterations, %s burn-in", k$n_iter %||% "?", k$burn_in %||% "?"))),
+          if (!nset) tags$ul(class = "bsc-warn", style = "padding-left: 18px;", tags$li("Nothing is changed yet: untick one of the \"Keep ...\" boxes in sections 5 to 8 and choose.")),
+          tags$p(class = "bsc-note", "The run id is given where the script runs: it depends on that run's specification. The run cannot be registered here. ",
+                 if (isTRUE(input$b_script_check)) "The script checks the names against that run's panel before anything is fitted." else "The names are not checked: tick the check below.")))
+      }
+      sp <- bt$spec; id <- spec_id(sp); dup <- twin_of(sp); x <- bt$x; away <- elsewhere()
       warn <- character(0); fl <- first_level_parse(sp$post$f_X); hwp <- as.integer(sp$post$heldout_weeks %||% sp$sc$match_end %||% 0L)
       if (!nzchar(sp$name) || sp$name == "unnamed") warn <- c(warn, "Give the run a name.")
       if (!is.null(ov) && nrow(ov) && sp$name %in% ov$name && (is.null(dup) || !nrow(dup))) warn <- c(warn, sprintf("Another run is already called '%s'. Names should be unique: run_load() by name takes the most recent.", sp$name))
       if (!length(sp$post$outcomes)) warn <- c(warn, "No outcomes chosen: the run would have a Stage 1 only.")
-      pf <- sp$data$panel_file; if (is.null(sp$sc$from) && !file.exists(if (grepl("^(/|[A-Za-z]:)", pf)) pf else file.path(root, pf))) warn <- c(warn, sprintf("The panel file %s is not under this root: Stage 1 would stop.", pf))
+      pf <- sp$data$panel_file; if (!away && is.null(sp$sc$from) && !file.exists(if (grepl("^(/|[A-Za-z]:)", pf)) pf else file.path(root, pf))) warn <- c(warn, sprintf("The panel file %s is not under this root: Stage 1 would stop.", pf))
+      if (away && !is.null(b$run)) warn <- c(warn, sprintf("The script loads %s [%s] where it runs: that run has to be registered in %s too, with this id. It is if its own script was run there.", b$run$name, b$run$id, sr()))
       if (hwp == 0L && any(c("heldout_block", "heldout_tau_c") %in% fl$terms)) warn <- c(warn, "The regression has a held-out term but there are no held-out weeks: that term would be all zeros. Untick the held-out shift, or hold weeks out.")
       if (hwp > 0L && !"heldout_block" %in% fl$terms) warn <- c(warn, sprintf("%d weeks are held out of matching but the regression has no held-out term: those weeks count as ordinary pre-weeks in Stage 2.", hwp))
       cols <- rv$cols; hint <- NULL
       if (!is.null(cols)) { zv <- tryCatch(setdiff(all.vars(stats::as.formula(sp$post$f_Z)), sp$post$tr_col %||% "budgetdummy"), error = function(e) character(0))
         unk <- setdiff(c(sp$sc$match_outcomes, sp$sc$holdout_outcomes, sp$post$outcomes, zv), cols$name)
         if (length(unk)) warn <- c(warn, paste0("Not among the columns of the starting run's panel: ", paste(unk, collapse = ", "), ". A column that a script made in another run's own copy of the panel has to be made for this run too.")) }
-      else hint <- "The series and moderators are not checked against the panel until its columns have been read (foot of the form)."
+      else hint <- if (away) paste0("Written for ", sr(), ": the names cannot be checked here. ", if (isTRUE(input$b_script_check)) "The script checks them there before anything is fitted." else "Tick the check below so that the script does.")
+                   else "The series and moderators are not checked against the panel until its columns have been read (foot of the form)."
       src <- if (is.null(sp$sc$from)) NULL else get_run(sp$sc$from)
       if (is.character(x$sc_from)) { x2 <- x; x2$sc_from <- FALSE; alt <- tryCatch(spec_apply(b$spec, x2), error = function(e) NULL); st1 <- c("data", "derive", "sample", "sc")
         strip <- function(z) { z <- unclass(z)[st1]; z$sc$from <- NULL; .canonicalise(z) }
@@ -561,7 +626,7 @@ document.addEventListener('click', function(e) {
           tags$li(design_label(sp)),
           tags$li(if (is.null(src)) sprintf("Stage 1: new twins on %d series, pre-weeks -%d to -%d%s", length(sp$sc$match_outcomes), as.integer(sp$sample$n_lags), as.integer(sp$sc$match_end %||% 0L) + 1L,
                                            if ((sp$sc$match_end %||% 0L) > 0L) sprintf("; weeks -%d to -1 held out", as.integer(sp$sc$match_end)) else "")
-                  else sprintf("Stage 1: reuses the twins of %s [%s]%s", src$name, src$id, if (stage_done(src, "sc")) "" else " (not finished yet: this run waits for it)")),
+                  else sprintf("Stage 1: reuses the twins of %s [%s]%s", src$name, src$id, if (stage_done(src, "sc")) "" else if (away) sprintf(" (as fitted in %s)", sr()) else " (not finished yet: this run waits for it)")),
           tags$li(sprintf("Stage 2: %d outcome%s, %s", length(sp$post$outcomes), if (length(sp$post$outcomes) == 1L) "" else "s", paste(sp$post$outcomes, collapse = ", "))),
           tags$li("First level: ", tags$code(sp$post$f_X %||% "~ 1 + budgetdummy"), sprintf(" (%s)", first_level_label(sp$post$f_X))),
           tags$li("Second level: ", tags$code(sp$post$f_Z), sprintf(" (%d moderator term%s)", length(moderator_terms(sp$post$f_Z)), if (length(moderator_terms(sp$post$f_Z)) == 1L) "" else "s")),
@@ -570,9 +635,12 @@ document.addEventListener('click', function(e) {
         if (!is.null(hint)) tags$p(class = "bsc-note", hint))
     })
     code_now <- shiny::reactive({ bt <- built(); b <- rv$base; if (!is.null(bt$error) || is.null(b)) return(NULL)
-      tryCatch(spec_code(bt$spec, base = b$spec, base_code = b$code, root = root), error = function(e) NULL) })
+      w <- suppressWarnings(as.integer(input$b_script_workers %||% 1L)); if (is.na(w) || w < 1L) w <- 1L; chk <- !isFALSE(input$b_script_check); rpt <- !isFALSE(input$b_script_report)
+      tryCatch(if (!is.null(bt$remote)) spec_code_variant(bt$remote, bt$x, script_root = sr(), check = chk, report = rpt, workers = w)
+               else spec_code(bt$spec, base = b$spec, base_code = b$code, root = root, script_root = sr(), check = chk, report = rpt, workers = w), error = function(e) NULL) })
     output$b_code <- shiny::renderUI({ co <- code_now(); if (is.null(co)) tags$p(class = "bsc-note", "The code appears when the model is valid.") else code_ui(co) })
     do_register <- function() { bt <- built(); if (!is.null(bt$error)) { notify("The model is not valid yet.", "error"); return(NULL) }
+      if (!is.null(bt$remote)) { notify("A variant of a run that this machine does not have cannot be registered here. Save the code as a script and run it where that run is.", "warning", 12); return(NULL) }
       if (!nzchar(bt$spec$name) || bt$spec$name == "unnamed") { notify("Give the run a name first.", "error"); return(NULL) }
       dup <- shiny::isolate(twin_of(bt$spec))
       if (!is.null(dup) && nrow(dup)) { notify(sprintf("This model is registered already, as '%s' [%s]. Nothing new was registered; that run is now in view.", dup$name[1], dup$run_id[1]), "warning", 12)
@@ -582,8 +650,13 @@ document.addEventListener('click', function(e) {
       notify(sprintf("Registered '%s' [%s].", run$name, run$id)); rv$add_view <- run$id; rv$tick <- rv$tick + 1; run }
     on(input$b_register, do_register())
     on(input$b_register_run, { run <- do_register(); if (is.null(run)) return(); rv$add_serve <- run$id; shiny::updateNavbarPage(session, "tabs", selected = "Run") })
+    ## a script keeps its file name while the model is the same; a changed model under the same name gets _v2, _v3, ...
     on(input$b_save_code, { co <- code_now(); bt <- built(); if (is.null(co)) return(notify("The model is not valid yet.", "error"))
-      f <- file.path(out_dir, "scripts", paste0(gsub("[^A-Za-z0-9_.-]", "_", bt$spec$name), ".R")); dir.create(dirname(f), recursive = TRUE, showWarnings = FALSE); writeLines(co, f); notify(paste("Script written:", f), duration = 10) })
+      nm <- if (!is.null(bt$remote)) bt$x$name else bt$spec$name; d <- file.path(out_dir, "scripts"); dir.create(d, recursive = TRUE, showWarnings = FALSE)
+      body <- function(z) z[!grepl("^## .*written by the interface|script written [0-9-]+ [0-9:]+ ==", z)]; new <- strsplit(co, "\n", fixed = TRUE)[[1]]
+      stem <- gsub("[^A-Za-z0-9_.-]", "_", nm); f <- file.path(d, paste0(stem, ".R")); k <- 1L
+      while (file.exists(f) && !identical(body(readLines(f, warn = FALSE)), body(new))) { k <- k + 1L; f <- file.path(d, sprintf("%s_v%d.R", stem, k)) }
+      writeLines(new, f); notify(paste0("Script written: ", f, if (elsewhere()) paste0(". Carry it to the machine that has ", sr(), " and run it there with Rscript.") else ""), duration = 14) })
 
     # ---- Run ---------------------------------------------------------------------------------------------------------
     timer <- shiny::reactiveTimer(max(3, refresh) * 1000)
@@ -795,6 +868,17 @@ document.addEventListener('click', function(e) {
 #'
 #' Needs the `shiny` package, which is a suggested, not a required, dependency: machines that only run workers do not
 #' need it.
+#'
+#' @section Specifying where the data are not:
+#' A model can be specified on a machine that has neither the panel nor the runs, and run where they are. Start the
+#' application on any folder and give `script_root`, the project folder of the machine that has the data. Specify then
+#' writes every model as a script for that folder ("Save the code as a script"); carried over and run with `Rscript`,
+#' the script checks the names against the panel ([spec_check()]), registers the run, fits Stage 1 and Stage 2,
+#' summarises, and prints and saves the tables and figures ([run_report()]). A run id depends on the specification
+#' only, so the id shown here is the id the other machine gives. A model can start from a design, from a run registered
+#' in this folder (which the other machine has to have as well: it does once that run's own script was run there), or,
+#' as a Stage 2 variant, from a run that only the other machine has, named by its name or id
+#' ([spec_code_variant()]). The machine that runs the scripts needs this version of budgetsc and no `shiny`.
 #' @param root Project root holding `Processed/` and `Runs/`; see [bsc_root()].
 #' @param out_dir Where tables, figures and scripts saved from the interface go; default `<root>/Revision/app`.
 #' @param host,port Address and port to listen on. Keep the default host unless the application has to be reached
@@ -802,21 +886,30 @@ document.addEventListener('click', function(e) {
 #' @param launch.browser Passed to `shiny::runApp()`; by default RStudio's viewer or the system browser when interactive.
 #' @param refresh Seconds between automatic refreshes of the Run tab.
 #' @param run Logical; `FALSE` returns the application object without starting it.
+#' @param script_root Project folder that the scripts written in Specify are for, when it is not `root`: the folder on
+#'   the machine that has the data. It is written into the scripts as given and need not exist here; `root` is created
+#'   if it does not exist. It can be changed in Specify. See the section below.
 #' @return The application object, invisibly once it has been stopped.
 #' @examples
 #' \dontrun{
 #' run_app("/nfs/project")
+#' ## on a laptop without the data: specify here, run the saved scripts on the machine that has /nfs/project
+#' run_app("~/budgetsc_specs", script_root = "/nfs/project")
 #' }
 #' @export
 run_app <- function(root = NULL, out_dir = NULL, host = "127.0.0.1", port = getOption("shiny.port"),
-                    launch.browser = getOption("shiny.launch.browser", interactive()), refresh = 10, run = TRUE) {
+                    launch.browser = getOption("shiny.launch.browser", interactive()), refresh = 10, run = TRUE, script_root = NULL) {
   if (!requireNamespace("shiny", quietly = TRUE))
     stop("run_app() needs the shiny package, which is not installed here: install.packages(\"shiny\"). The rest of budgetsc works without it.", call. = FALSE)
   root <- bsc_root(root)
-  if (!dir.exists(root)) stop("project root not found: ", root, call. = FALSE)
+  if (!dir.exists(root)) {
+    if (is.null(script_root)) stop("project root not found: ", root, call. = FALSE)
+    dir.create(root, recursive = TRUE); message("run_app(): created ", root, " as this machine's folder for specifications and scripts.")   # no data needed to write scripts for another machine
+  }
+  if (!is.null(script_root)) script_root <- sub("(.)[/\\\\]+$", "\\1", trimws(as.character(script_root)[1]))
   Sys.setenv(BUDGETSC_ROOT = root)
   out_dir <- out_dir %||% file.path(root, "Revision", "app")
-  app <- shiny::shinyApp(ui = .app_ui(root), server = .app_server(root, out_dir, refresh))
+  app <- shiny::shinyApp(ui = .app_ui(root, script_root = script_root), server = .app_server(root, out_dir, refresh, script_root = script_root))
   if (!isTRUE(run)) return(app)
   shiny::runApp(app, host = host, port = port, launch.browser = launch.browser)
   invisible(app)

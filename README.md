@@ -46,3 +46,18 @@ port, `run_app("/nfs/project", port = 4321, launch.browser = FALSE)`, and open i
 Workers started from the interface are ordinary `serve_runs()` processes, detached from the session: they keep running
 when the interface is closed, and they share runs with workers started by hand or on other machines. Do not reinstall
 packages while they run.
+
+### Specifying where the data are not (0.7.1)
+
+The interface needs no data to specify a model. On a machine without the panel:
+
+```r
+run_app("~/budgetsc_specs", script_root = "/nfs/project")
+```
+
+Specify then writes each model as a script for `/nfs/project` ("Save the code as a script"). Carried to the machine that
+has the data and run with `Rscript`, the script checks the names against the panel (`spec_check()`), registers the run,
+fits Stage 1 and Stage 2, summarises, and prints and saves the tables and figures (`run_report()`). The run id shown in
+the interface is the id the run gets there. A model can start from a design, from a run specified earlier in the same
+folder, or, as a Stage 2 variant, from a run that only the other machine has, named by its name or id. The machine that
+runs the scripts needs the same version of budgetsc and no shiny.

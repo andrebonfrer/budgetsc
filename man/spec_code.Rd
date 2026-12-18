@@ -9,7 +9,12 @@ spec_code(
   base = NULL,
   base_code = NULL,
   root = NULL,
-  stages = c("sc", "post")
+  stages = c("sc", "post"),
+  script_root = NULL,
+  check = TRUE,
+  report = TRUE,
+  workers = 1L,
+  header = TRUE
 )
 }
 \arguments{
@@ -21,15 +26,32 @@ spec_code(
 \code{\link[=spec_from_design]{spec_from_design()}}), else \code{"spec_default()"}. For a registered run use \code{'run_load("<id>", root)$spec'}. A trailing
 \verb{# comment} is kept as a comment.}
 
-\item{root}{Project root written into the code.}
+\item{root}{Project root of this machine.}
 
 \item{stages}{Stages for the \code{\link[=serve_runs]{serve_runs()}} line.}
+
+\item{script_root}{Project folder written into the code; default \code{root}. It is written as given and need not exist
+on this machine.}
+
+\item{check}{Logical; add a \code{\link[=spec_check]{spec_check()}} line before the registration.}
+
+\item{report}{Logical; end with a \code{\link[=run_report]{run_report()}} line.}
+
+\item{workers}{Number of processes written into the code for Stage 2.}
+
+\item{header}{Logical; start with a comment that says what the script is and when it was written, require the
+package version, and print a first line that names the script.}
 }
 \value{
 A string of R code.
 }
 \description{
 Writes the specification as its base (a design helper, or the specification of a registered run) followed by one
-\code{\link[=spec_modify]{spec_modify()}} call that holds the fields that differ, then the registration and the worker call. Running the code
-gives the same run id.
+\code{\link[=spec_modify]{spec_modify()}} call that holds the fields that differ, then the registration, the worker call and the report.
+Running the code gives the same run id, here or on another machine: the id depends on the specification only. With
+\code{script_root} the code is written for a project folder on another machine, so that a model can be specified where
+there are no data and run where the data are.
+}
+\seealso{
+\code{\link[=spec_code_variant]{spec_code_variant()}} for a variant of a run that only the other machine has.
 }

@@ -172,8 +172,8 @@ outcome_families <- function(outcomes, base = NULL) {
 #' @param x Named list of choices; any element may be absent. Stage 1: `panel_file`, `n_lags`, `n_leads`, `match_end`
 #'   (held-out weeks), `match_outcomes`, `holdout_outcomes`, `band`, `min_post`, `min_eligible_donors`, `max_donors`,
 #'   `solver`, `lambda`, `augment` (`"none"` or `"ridge"`), `augment_lambda` (`NA` = tuned), `filters` (list). Stage 2:
-#'   `outcomes`, `f_X`, `f_Z`, `tr_col`, `heldout_weeks` (`NULL` = as matched), `backend`, `n_iter`, `burn_in`, `seed`.
-#'   Also `name`, `notes`, `sc_from`.
+#'   `outcomes`, `f_X`, `f_Z`, `tr_col`, `heldout_weeks` (`NULL` = as matched; left out together with a `sc_from`, the
+#'   base's own setting is kept), `backend`, `n_iter`, `burn_in`, `seed`. Also `name`, `notes`, `sc_from`.
 #' @return The validated `bsc_spec`.
 #' @export
 spec_apply <- function(base, x) {
@@ -220,8 +220,10 @@ spec_apply <- function(base, x) {
     same <- !is.null(ta) && !is.null(tb) && setequal(attr(ta, "term.labels"), attr(tb, "term.labels")) && identical(all.vars(ta[[2L]]), all.vars(tb[[2L]]))
     if (!same) setp("post.f_Z", as.character(x$f_Z)) }
   if (!is.null(x$tr_col) && nzchar(x$tr_col) && !identical(s$post$tr_col %||% "budgetdummy", x$tr_col)) setp("post.tr_col", x$tr_col)
-  me <- as.integer(s$sc$match_end %||% 0L); target <- int(x$heldout_weeks) %||% me
-  if (!identical(as.integer(s$post$heldout_weeks %||% me), target)) setp("post.heldout_weeks", target)
+  if ("heldout_weeks" %in% names(x) || !reuse) {                # given (NULL = the same as in matching); a variant on reused twins that does not give it keeps what the run has
+    me <- as.integer(s$sc$match_end %||% 0L); target <- int(x$heldout_weeks) %||% me
+    if (!identical(as.integer(s$post$heldout_weeks %||% me), target)) setp("post.heldout_weeks", target)
+  }
   put("post.backend", x$backend); put("post.gibbs.n_iter", int(x$n_iter)); put("post.gibbs.burn_in", int(x$burn_in)); put("post.gibbs.seed", int(x$seed))
   class(s) <- c("bsc_spec", "list")
   spec_validate(s)
@@ -292,21 +294,57 @@ spec_compare <- function(runs, root = NULL, max_chars = 90L) {
   paste(deparse(v, width.cutoff = 500L), collapse = " ")
 }
 
+# The lines every written script starts and ends with (see spec_code() and spec_code_variant()).
+.script_head <- function(name, script_root, header) {
+  ver <- tryCatch(as.character(utils::packageVersion("budgetsc")), error = function(e) "0.7.1"); when <- format(Sys.time(), "%Y-%m-%d %H:%M")
+  paste0(
+    if (header) paste0("## ", name, ": a budgetsc run, written by the interface of budgetsc ", ver, " on ", when, "\n",
+                       "## Run it where the data are: Rscript <this file>, or source() it. Several copies started at once share the work.\n"),
+    "library(budgetsc)\n",
+    if (header) paste0("stopifnot(utils::packageVersion(\"budgetsc\") >= \"0.7.1\")\n"),
+    "root <- ", .dep(script_root), "; Sys.setenv(BUDGETSC_ROOT = root)\n",
+    if (header) paste0("cat(\"== ", gsub("[\"\\\\]", "", name), ": script written ", when, " ==\\n\")\n"),
+    "\n")
+}
+.script_tail <- function(stages, check, report, workers, id_line) {
+  w <- max(1L, as.integer(workers %||% 1L))
+  paste0(
+    if (check) "spec_check(spec, root)                               # the names against the panel; stops if one is not a column\n",
+    id_line, "\n\n",
+    "## Fit and summarise. Stage 2 runs one outcome per process: raise `workers` only if cores are free.\n",
+    "workers <- ", w, "\n",
+    "if (workers > 1) worker_launch(run$id, root = root, stages = ", .dep(stages), ", n = workers - 1, summarise = FALSE)\n",
+    "serve_runs(run$id, root = root, stages = ", .dep(stages), ")\n",
+    if (report) paste0("\n## The headline, moderator and diagnostic tables in the console and on file, with the figures\n",
+                       "run_report(run$id, root = root)\n"))
+}
+
 #' R code that recreates a specification and runs it
 #'
 #' Writes the specification as its base (a design helper, or the specification of a registered run) followed by one
-#' [spec_modify()] call that holds the fields that differ, then the registration and the worker call. Running the code
-#' gives the same run id.
+#' [spec_modify()] call that holds the fields that differ, then the registration, the worker call and the report.
+#' Running the code gives the same run id, here or on another machine: the id depends on the specification only. With
+#' `script_root` the code is written for a project folder on another machine, so that a model can be specified where
+#' there are no data and run where the data are.
 #' @param spec The `bsc_spec` to write.
 #' @param base The specification it was derived from; default the package default, [spec_default()].
 #' @param base_code The R expression that creates `base`; default taken from its `"code"` attribute (see
 #'   [spec_from_design()]), else `"spec_default()"`. For a registered run use `'run_load("<id>", root)$spec'`. A trailing
 #'   `# comment` is kept as a comment.
-#' @param root Project root written into the code.
+#' @param root Project root of this machine.
 #' @param stages Stages for the [serve_runs()] line.
+#' @param script_root Project folder written into the code; default `root`. It is written as given and need not exist
+#'   on this machine.
+#' @param check Logical; add a [spec_check()] line before the registration.
+#' @param report Logical; end with a [run_report()] line.
+#' @param workers Number of processes written into the code for Stage 2.
+#' @param header Logical; start with a comment that says what the script is and when it was written, require the
+#'   package version, and print a first line that names the script.
 #' @return A string of R code.
+#' @seealso [spec_code_variant()] for a variant of a run that only the other machine has.
 #' @export
-spec_code <- function(spec, base = NULL, base_code = NULL, root = NULL, stages = c("sc", "post")) {
+spec_code <- function(spec, base = NULL, base_code = NULL, root = NULL, stages = c("sc", "post"), script_root = NULL,
+                      check = TRUE, report = TRUE, workers = 1L, header = TRUE) {
   if (is.null(base)) { base <- spec_default(); base_code <- base_code %||% "spec_default()" }
   base_code <- base_code %||% attr(base, "code") %||% "spec_default()"
   d <- spec_diff(base, spec)
@@ -314,12 +352,114 @@ spec_code <- function(spec, base = NULL, base_code = NULL, root = NULL, stages =
   args <- paste(sprintf("  \"%s\" = %s", names(mods), vapply(mods, .dep, "")), collapse = ",\n")
   id <- tryCatch(spec_id(spec), error = function(e) "?")
   paste0(
-    "library(budgetsc)\n",
-    "root <- \"", bsc_root(root), "\"; Sys.setenv(BUDGETSC_ROOT = root)\n\n",
+    .script_head(spec$name, script_root %||% bsc_root(root), header),
     "spec <- spec_modify(\n  ", sub("\\s+#.*$", "", base_code), ",", if (grepl("\\s#", base_code)) paste0("    ", trimws(regmatches(base_code, regexpr("#.*$", base_code)))), "\n", args, ")\n",
-    "run <- run_register(spec, root)                      # run id ", id, "\n\n",
-    "## Fit and summarise: start this in a background job or a terminal. Several workers can serve the same runs.\n",
-    "serve_runs(run$id, root = root, stages = ", .dep(stages), ")\n")
+    .script_tail(stages, check, report, workers, paste0("run <- run_register(spec, root)                      # run id ", id)))
+}
+
+#' R code for a Stage 2 variant of a run that only the other machine has
+#'
+#' For a model specified on a machine that cannot see the run it builds on. The code loads that run by name or id where
+#' it runs, keeps its sample, panel and twins (`sc.from`), and sets only the Stage 2 choices given here; whatever is
+#' not given stays as in that run. The run id is decided there, because it depends on that run's specification.
+#' @param base_run Name or id of the run to build on, as registered where the code will run.
+#' @param x Named list of choices as for [spec_apply()]: `name` (required) and any of `notes`, `outcomes`, `f_X`, `f_Z`,
+#'   `tr_col`, `heldout_weeks`, `backend`, `n_iter`, `burn_in`, `seed`. Stage 1 choices are not accepted: the twins are
+#'   taken as they are.
+#' @param script_root Project folder written into the code.
+#' @inheritParams spec_code
+#' @return A string of R code.
+#' @export
+spec_code_variant <- function(base_run, x, script_root = NULL, stages = c("sc", "post"), check = TRUE, report = TRUE, workers = 1L, header = TRUE) {
+  base_run <- trimws(as.character(base_run %||% ""))
+  if (length(base_run) != 1L || !nzchar(base_run)) stop("spec_code_variant(): give the name or id of the run to build on.", call. = FALSE)
+  ok <- c("name", "notes", "outcomes", "f_X", "f_Z", "tr_col", "heldout_weeks", "backend", "n_iter", "burn_in", "seed")
+  bad <- setdiff(names(x), ok)
+  if (length(bad)) stop("spec_code_variant(): not a Stage 2 choice: ", paste(bad, collapse = ", "), ". The sample, weeks and matching are those of the run built on.", call. = FALSE)
+  if (is.null(x$name) || !nzchar(trimws(x$name))) stop("spec_code_variant(): the new run needs a name.", call. = FALSE)
+  if (!is.null(x$f_X) && is.null(.fx_terms(x$f_X))) stop("spec_code_variant(): the first-level formula does not parse: ", x$f_X, call. = FALSE)
+  if (!is.null(x$f_Z) && inherits(tryCatch(stats::as.formula(x$f_Z), error = function(e) e), "error")) stop("spec_code_variant(): the moderator formula does not parse: ", x$f_Z, call. = FALSE)
+  x <- x[intersect(ok, names(x))]; keep <- !vapply(x, is.null, TRUE) | names(x) == "heldout_weeks"; x <- x[keep]
+  if (identical(x$notes, "")) x$notes <- NULL
+  args <- c("  sc_from = base$id", sprintf("  %s = %s", names(x), vapply(x, .dep, "")))
+  args <- args[c(2L, 1L, seq_along(args)[-(1:2)])]                                    # the name first, then the twins
+  paste0(
+    .script_head(x$name, script_root %||% bsc_root(NULL), header),
+    "## A Stage 2 variant of a run on this machine. Its sample, panel and twins are used as they are; what is not set\n",
+    "## below stays as in that run.\n",
+    "base <- run_load(", .dep(base_run), ", root)\n",
+    "spec <- spec_apply(base$spec, list(\n", paste(args, collapse = ",\n"), "))\n",
+    .script_tail(stages, check, report, workers, "run <- run_register(spec, root); cat(\"run id\", run$id, \"\\n\")"))
+}
+
+#' Check the names in a specification against a panel
+#'
+#' A specification written where the data cannot be seen may name a series or a moderator that the panel does not
+#' have, and Stage 2 would only find out after Stage 1. This looks the names up in the panel copy of a run that has
+#' one: the run whose twins are reused (`sc.from`), else the most recent registered run with the same `data` and
+#' `derive` sections, whose panel has the same columns. With no such run nothing can be checked, and the function says
+#' so. For a run that reuses twins it also checks that the source is registered and has the same Stage 1 sections.
+#'
+#' A column that a script adds to a run's own copy of the panel after Stage 1 is not there yet when this is called:
+#' use `error = FALSE` in such a workflow.
+#' @param spec A `bsc_spec`, or a run.
+#' @param root Project root.
+#' @param error Logical; stop when a name is not found (default). Otherwise the result is returned.
+#' @param quiet Logical; no message.
+#' @return Invisibly, a list: `panel` (the file the names were looked up in, `NA` if none), `run` (the name of the run
+#'   it belongs to), `unknown` (data.table with `role` and `name`; no rows when all is well) and `notes`.
+#' @export
+spec_check <- function(spec, root = NULL, error = TRUE, quiet = FALSE) {
+  if (inherits(spec, "bsc_run")) spec <- spec$spec
+  root <- bsc_root(root); notes <- character(0); problems <- character(0)
+  unknown <- data.table::data.table(role = character(0), name = character(0))
+  load <- function(id) tryCatch(suppressMessages(run_load(id, root)), error = function(e) NULL)
+  st1 <- function(s) { z <- .canonicalise(unclass(s)[c("data", "derive", "sample", "sc")]); z$sc$from <- NULL; z }
+  from <- spec$sc$from; ref <- NULL
+  if (!is.null(from)) {
+    src <- load(from)
+    if (is.null(src)) problems <- c(problems, sprintf("the run whose twins are to be reused is not registered under %s: %s", root, from))
+    else {
+      differ <- c("data", "derive", "sample", "sc"); differ <- differ[!vapply(differ, function(k) identical(st1(spec)[[k]], st1(src$spec)[[k]]), TRUE)]
+      if (length(differ)) problems <- c(problems, sprintf("the twins of %s [%s] cannot be reused: this specification differs from it in %s", src$name, src$id, paste(differ, collapse = ", ")))
+      seen <- src$id; ref <- src
+      while (!file.exists(file.path(ref$dir, "panel.rds")) && !is.null(ref$spec$sc$from)) {       # a chain of reuse: the panel is where it was first made
+        nx <- load(ref$spec$sc$from); if (is.null(nx) || nx$id %in% seen) break; seen <- c(seen, nx$id); ref <- nx }
+      if (!file.exists(file.path(src$dir, "sc_fit.rds"))) notes <- c(notes, sprintf("Stage 1 of %s [%s] is not finished: this run can only copy its twins once it is", src$name, src$id))
+    }
+  } else {
+    reg <- tryCatch(registry_read(root), error = function(e) NULL); mine <- .canonicalise(unclass(spec)[c("data", "derive")])
+    for (id in rev(reg$run_id)) {
+      if (!file.exists(file.path(runs_root(root), id, "panel.rds"))) next
+      s <- tryCatch(readRDS(file.path(runs_root(root), id, "spec.rds")), error = function(e) NULL)
+      if (!is.null(s) && identical(.canonicalise(unclass(s)[c("data", "derive")]), mine)) { ref <- load(id); break }
+    }
+  }
+  pf <- if (is.null(ref)) NA_character_ else file.path(ref$dir, "panel.rds")
+  if (!is.na(pf) && !file.exists(pf)) pf <- NA_character_
+  if (is.na(pf)) notes <- c(notes, "the names could not be checked: no registered run with the same data has a panel copy yet")
+  else {
+    cols <- .cached(ref$dir, "colnames", .stamp(pf), TRUE, function() names(readRDS(pf)))
+    tr <- spec$post$tr_col %||% "budgetdummy"
+    zv <- tryCatch(setdiff(all.vars(stats::as.formula(spec$post$f_Z)), tr), error = function(e) { problems <<- c(problems, paste("the moderator formula does not parse:", spec$post$f_Z)); character(0) })
+    roles <- c(if (is.null(from)) list(`matched series` = spec$sc$match_outcomes, `series kept out of matching` = spec$sc$holdout_outcomes),
+               list(outcome = spec$post$outcomes, moderator = zv))
+    for (r in names(roles)) { miss <- setdiff(as.character(roles[[r]]), cols); if (length(miss)) unknown <- rbind(unknown, data.table::data.table(role = r, name = miss)) }
+  }
+  res <- list(panel = pf, run = if (is.null(ref)) NA_character_ else ref$name, unknown = unknown, notes = notes, problems = problems)
+  if (nrow(unknown) || length(problems)) {
+    by_role <- if (nrow(unknown)) vapply(split(unknown$name, factor(unknown$role, unique(unknown$role))), paste, "", collapse = ", ") else character(0)
+    msg <- paste0("spec_check('", spec$name, "'):\n",
+      if (length(problems)) paste0(paste0("  ", problems, collapse = "\n"), "\n"),
+      if (length(by_role)) paste0("  not columns of the panel of ", ref$name, " [", ref$id, "]:\n", paste0("    ", names(by_role), ": ", by_role, collapse = "\n"), "\n"),
+      "Correct the specification. If a later step creates these columns, call spec_check(spec, root, error = FALSE).")
+    if (error) stop(msg, call. = FALSE)
+    if (!quiet) message(msg)
+  } else if (!quiet) {
+    message("spec_check('", spec$name, "'): ", if (is.na(pf)) notes[length(notes)] else sprintf("all names are columns of the panel of %s [%s]", ref$name, ref$id))
+    for (n in setdiff(notes, if (is.na(pf)) notes[length(notes)])) message("  note: ", n)
+  }
+  invisible(res)
 }
 
 # ---- what can be chosen --------------------------------------------------------------------------------------------
