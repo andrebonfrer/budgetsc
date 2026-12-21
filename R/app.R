@@ -87,6 +87,7 @@ table.bsc-table tr.sel, table.bsc-click tbody tr.sel:hover { background: #dce9fb
 .bsc-pgrid .form-group { margin-bottom: 3px; } .bsc-pgrid select.form-control { height: 28px; padding: 2px 6px; font-size: 12.5px; }
 .bsc-pgrid .bsc-plab { padding-top: 5px; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .bsc-pgrid .bsc-plab span { color: #888; font-size: 11.5px; }
 .bsc-pgrid input.form-control { height: 30px; font-weight: 600; }
+.bsc-find { border: 1px solid #ddd; border-radius: 4px; padding: 6px 10px; margin: 6px 0 12px 0; background: #fafafa; } .bsc-find summary { font-weight: 600; cursor: pointer; }
 .bsc-ok { color: #1b6b34; font-weight: 600; } .bsc-warn { color: #9a5b00; } .bsc-bad { color: #a32020; font-weight: 600; }
 .bsc-box { border: 1px solid #e3e6ea; border-radius: 4px; padding: 10px 12px; margin-bottom: 10px; background: #fff; }
 pre.bsc-code, .bsc-pre pre { font-size: 12px; background: #f7f8fa; border: 1px solid #e3e6ea; white-space: pre-wrap; word-break: break-word; max-height: 420px; overflow-y: auto; }
@@ -299,6 +300,16 @@ document.addEventListener('click', function(e) {
              "Two posteriors are given for each. ", tags$b("Model"), ": the effect the second level gives an adopter with these values, every moderator that is not set at the average of the adopters. ",
              "It exists for any combination and differs between personas only through what they set. ", tags$b("Adopters who match"), ": the average effect of the adopters who have these values, ",
              "with everything else that goes with them. Numbers in brackets are adopters."),
+        tags$details(class = "bsc-find", tags$summary("Find personas with a target effect"),
+          note("Searches every persona these moderators can describe, with up to the chosen number of settings and at least the chosen number of adopters, for the most negative, most positive or most typical effect on one outcome. ",
+               "The most extreme estimate is nearly always a small group that is extreme by chance, so personas are ranked on a cautious value: the estimate moved against the target by its noise, taken from the model and model-free, the less favourable of the two. ",
+               "By default the move is as large as the search itself calls for. ** marks an effect that is clear of zero also after allowing for the search, * one that is clear only before. Personas found this way are exploratory."),
+          row(col(2, sel("ps_outcome", "Outcome", multiple = FALSE)), col(2, shiny::selectInput("ps_target", "Target", c("Most negative" = "negative", "Most positive" = "positive", "Most typical" = "typical"), width = "100%")),
+              col(2, shiny::selectInput("ps_against", "Measured against", c("Zero: the effect itself" = "zero", "The other adopters" = "others"), width = "100%")),
+              col(2, shiny::selectInput("ps_max", "Settings, at most", 1:3, 2, width = "100%")), col(1, shiny::numericInput("ps_min", "Adopters", 30, min = 10, step = 10, width = "100%")),
+              col(3, shiny::selectInput("ps_caution", "Caution", c("What the search calls for" = "search", "2 sd: the persona's own interval" = "2", "1 sd" = "1", "None: the estimate alone" = "0"), width = "100%"))),
+          tags$div(shiny::actionButton("ps_go", "Search", class = "btn-primary"), shiny::actionButton("ps_use", "Put the first three into the form"), shiny::actionButton("ps_save", "Save")),
+          shiny::uiOutput("ps_out"), shiny::uiOutput("ps_saved")),
         shiny::uiOutput("p_grid"),
         row(col(5, tags$div(style = "padding-top: 4px;", shiny::actionButton("p_go", "Estimate", class = "btn-primary"), shiny::actionButton("p_save", "Save"), shiny::actionButton("p_clear", "Clear the form"))),
             col(7, shiny::radioButtons("p_reading", NULL, c("Tables show: the model" = "model", "the adopters who match" = "adopters"), inline = TRUE))),
@@ -347,13 +358,27 @@ document.addEventListener('click', function(e) {
              "Text is fitted to the size above: if a figure looks crowded, raise its width or height and draw again.")),
       col(9, shiny::uiOutput("g_holder"))))
 
+  tab_write <- shiny::tabPanel("Write-up",
+    note("A document for readers who were not at the analysis: for each finished run in view, what was compared, the headline results and the moderators in sentences, the tables behind them, the checks and the figures. ",
+         "It is written as one HTML file that opens in any browser and prints, as Markdown, and as LaTeX to paste into the paper (tables as booktabs, figures also as PDF). It holds averages over adopters only, and nothing is fitted to write it. ",
+         "An effect is called supported only when the model's interval and the model-free interval both exclude zero with the same sign."),
+    row(col(4, shiny::textInput("wu_title", "Title (empty = made from the runs)", "", width = "100%"), shiny::textInput("wu_status", "Status line under the title", "Draft for review. Not for circulation before approval.", width = "100%"),
+               shiny::textInput("wu_name", "File name (empty = made from the runs)", "", width = "100%")),
+        col(3, sel("wu_outcomes", "Outcomes (empty = all)"), shiny::radioButtons("wu_combine", NULL, c("One document for the runs in view" = "one", "One document per run" = "each")),
+               shiny::numericInput("wu_boot", "Bootstrap replications", 1000, min = 0, step = 500, width = "100%")),
+        col(3, shiny::checkboxGroupInput("wu_figs", "Figures", c("Gap by week" = "gap", "Levels by week" = "levels", "Moderators" = "moderators", "Runs side by side" = "headline", "Design in calendar time" = "design", "Donors per twin" = "weights", "First budgets by month" = "adoption"),
+                                         selected = c("gap", "moderators", "headline"))),
+        col(2, tags$div(style = "padding-top: 22px;", shiny::actionButton("wu_go", "Write", class = "btn-primary")), note("First budgets by month shows small counts: leave it out of a document that leaves the server."))),
+    shiny::uiOutput("wu_files"), shiny::uiOutput("wu_preview"))
+
   tab_help <- shiny::tabPanel("Help",
     tags$div(style = "max-width: 860px;",
       tags$h4("The workflow"),
       tags$ol(
         tags$li(tags$b("Specify."), " Start from a design or from a registered run, choose the pre-weeks, the held-out weeks, the series to match, the outcomes, the regression and the moderators. The panel on the right says whether the model is valid and shows it as R code. Register it."),
         tags$li(tags$b("Run."), " Start workers in the background. Stage 1 builds the twins (one job per run); Stage 2 runs the regression (one job per outcome). A run that reuses another run's twins only copies them in Stage 1."),
-        tags$li(tags$b("Read."), " Put finished runs in view and open Headline, Moderators, Diagnostics and Figures. The first reading of a run takes a while because it reads the draws or the panel; after that it is stored with the run.")),
+        tags$li(tags$b("Read."), " Put finished runs in view and open Headline, Moderators, Diagnostics and Figures. The first reading of a run takes a while because it reads the draws or the panel; after that it is stored with the run."),
+        tags$li(tags$b("Write up."), " With the runs in view, Write-up writes one document with the results in sentences, tables and figures: HTML to read and print, Markdown, and LaTeX for the paper.")),
       tags$h4("Where things are"),
       tags$ul(
         tags$li("Runs live under ", tags$code("Runs/<run id>/"), " of the project root; the registry is ", tags$code("Runs/registry.csv"), "."),
@@ -387,17 +412,17 @@ document.addEventListener('click', function(e) {
         tags$li("The machine that runs the scripts needs the same version of budgetsc, and no Shiny.")),
       tags$h4("From a script"),
       tags$p("Everything here is a function of the package: ", tags$code("spec_from_design()"), ", ", tags$code("spec_apply()"), ", ", tags$code("spec_code()"), ", ", tags$code("spec_code_variant()"), ", ", tags$code("spec_check()"), ", ", tags$code("worker_launch()"), ", ", tags$code("serve_runs()"), ", ", tags$code("run_report()"), ", ",
-             tags$code("runs_overview()"), ", ", tags$code("headline_table()"), ", ", tags$code("bayes_tables()"), ", ", tags$code("gamma_layout()"), ", ", tags$code("moderator_levels()"), ", ", tags$code("persona_effects()"), ", ", tags$code("persona_layout()"), ", ", tags$code("fit_quality()"), ", ", tags$code("gap_path()"), " and the ", tags$code("plot_*()"), " functions.")))
+             tags$code("runs_overview()"), ", ", tags$code("headline_table()"), ", ", tags$code("bayes_tables()"), ", ", tags$code("gamma_layout()"), ", ", tags$code("moderator_levels()"), ", ", tags$code("persona_effects()"), ", ", tags$code("persona_layout()"), ", ", tags$code("persona_search()"), ", ", tags$code("run_writeup()"), ", ", tags$code("headline_reading()"), ", ", tags$code("fit_quality()"), ", ", tags$code("gap_path()"), " and the ", tags$code("plot_*()"), " functions.")))
 
   shiny::navbarPage(title, id = "tabs", header = tags$div(tags$head(tags$style(shiny::HTML(.APP_CSS)), tags$script(shiny::HTML(.APP_JS))), header),
-                    tab_runs, tab_spec, tab_run, tab_head, tab_mod, tab_diag, tab_fig, tab_help)
+                    tab_runs, tab_spec, tab_run, tab_head, tab_mod, tab_diag, tab_fig, tab_write, tab_help)
 }
 
 .app_server <- function(root, out_dir, refresh = 10, script_root = NULL) {
   force(root); force(out_dir); force(script_root)
   function(input, output, session) {
     tags <- shiny::tags
-    rv <- shiny::reactiveValues(tick = 0, base = NULL, cat = NULL, cols = NULL, headline = NULL, h_saved = NULL, bayes = list(), bayes_all = NULL, m_saved = NULL, persona = NULL, p_saved = NULL,
+    rv <- shiny::reactiveValues(tick = 0, base = NULL, cat = NULL, cols = NULL, headline = NULL, h_saved = NULL, bayes = list(), bayes_all = NULL, m_saved = NULL, persona = NULL, psearch = NULL, ps_saved = NULL, writeup = NULL, p_saved = NULL,
                                 fit = NULL, weights = NULL, sampler = NULL, trace = NULL, d_saved = NULL, wsel = NULL, wtick = 0, draw = NULL, g_saved = NULL)
     notify <- function(msg, type = "message", duration = 6) shiny::showNotification(msg, type = type, duration = duration)
     try_or <- function(expr, what) tryCatch(expr, error = function(e) { notify(paste0(what, ": ", conditionMessage(e)), "error", 12); NULL })
@@ -797,12 +822,61 @@ document.addEventListener('click', function(e) {
     output$m_saved <- shiny::renderUI(if (!is.null(rv$m_saved)) tags$p(class = "bsc-ok", rv$m_saved))
     output$m_warn <- shiny::renderUI({ n <- attr(m_bt(), "note"); if (length(n)) shiny::tagList(lapply(n, function(z) tags$p(class = "bsc-bad", z))) })
 
+    # ---- Write-up -------------------------------------------------------------------------------------------------------
+    wu_dir <- file.path(out_dir, "writeups"); dir.create(wu_dir, recursive = TRUE, showWarnings = FALSE)
+    if (dir.exists(wu_dir)) shiny::addResourcePath("bsc_writeups", wu_dir)
+    shiny::observe({ o <- outcomes_of(view()); shiny::updateSelectizeInput(session, "wu_outcomes", choices = o, selected = shiny::isolate(intersect(input$wu_outcomes, o))) })
+    on(input$wu_go, { ids <- view(); if (!length(ids)) return(notify("Put finished runs in view on the Runs tab.", "warning"))
+      txt <- function(x) { x <- trimws(x %||% ""); if (nzchar(x)) x else NULL }
+      rv$writeup <- shiny::withProgress(message = "Writing", value = 0, tryCatch(
+        run_writeup(ids, root = root, out_dir = wu_dir, name = txt(input$wu_name), title = txt(input$wu_title), status = trimws(input$wu_status %||% ""), combine = !identical(input$wu_combine, "each"),
+                    outcomes = if (length(input$wu_outcomes)) input$wu_outcomes else NULL, boot = input$wu_boot %||% 1000L, figures = input$wu_figs %||% FALSE,
+                    progress = function(p, msg) shiny::setProgress(p, detail = msg), quiet = TRUE),
+        error = function(e) { notify(conditionMessage(e), "error", 12); NULL })) })
+    wu_url <- function(f) { a <- normalizePath(wu_dir, winslash = "/"); b <- normalizePath(f, winslash = "/"); rel <- if (startsWith(b, a)) sub("^/+", "", substring(b, nchar(a) + 1L)) else basename(b)
+      paste0("bsc_writeups/", paste(vapply(strsplit(rel, "/", fixed = TRUE)[[1L]], utils::URLencode, "", reserved = TRUE), collapse = "/"), "?t=", as.integer(Sys.time())) }
+    output$wu_files <- shiny::renderUI({ r <- rv$writeup; if (is.null(r)) return(NULL)
+      shiny::tagList(lapply(r$documents, function(d) tags$div(class = "bsc-ok", tags$b(d$name), sprintf(": %s. In %s:", paste(d$runs, collapse = ", "), d$dir),
+          if (!is.na(d$html)) tags$a(href = wu_url(d$html), target = "_blank", "open the document"),
+          paste0("(beside it: ", paste(c(if (!is.na(d$md)) basename(d$md), if (!is.na(d$tex)) c(basename(d$tex), sub("\\.tex$", "_standalone.tex", basename(d$tex))), "the two tables as csv", "the figures as png and pdf"), collapse = ", "), ")."))),
+        if (length(r$unfinished)) tags$p(class = "bsc-warn", paste0("Left out, no finished outcome: ", paste(r$unfinished, collapse = ", "), "."))) })
+    output$wu_preview <- shiny::renderUI({ r <- rv$writeup; if (is.null(r) || !length(r$documents) || is.na(r$documents[[1L]]$html)) return(NULL)
+      tags$iframe(src = wu_url(r$documents[[1L]]$html), style = "width: 100%; height: 900px; border: 1px solid #ccc; margin-top: 8px;") })
+
     # ---- Moderators: personas ----------------------------------------------------------------------------------------
     ## the form is built from the moderators of the run chosen above; the draws are read at the first Estimate and kept while the run stays chosen
     p_store <- new.env()
     p_form <- shiny::reactive({ run <- get_run(input$m_run); rv$tick; if (is.null(run)) return(NULL)
       shiny::withProgress(message = "Reading the moderators", value = 0.5, tryCatch(.persona_rows(run), error = function(e) list(error = conditionMessage(e)))) })
-    shiny::observeEvent(input$m_run, { rv$persona <- NULL; rv$p_saved <- NULL; p_store$data <- NULL }, ignoreNULL = FALSE)
+    shiny::observeEvent(input$m_run, { rv$persona <- NULL; rv$p_saved <- NULL; p_store$data <- NULL; rv$psearch <- NULL; rv$ps_saved <- NULL }, ignoreNULL = FALSE)
+    ## the search: fills the table below it, and on request the form
+    shiny::observe({ o <- outcomes_of(input$m_run); shiny::updateSelectizeInput(session, "ps_outcome", choices = o, selected = shiny::isolate(if (length(intersect(input$ps_outcome, o))) input$ps_outcome else utils::head(o, 1L))) })
+    on(input$ps_go, { run <- get_run(input$m_run); o <- input$ps_outcome
+      if (is.null(run) || is.null(o) || !nzchar(o)) return(notify("Choose a run with a finished Stage 2 and an outcome.", "warning"))
+      ca <- input$ps_caution %||% "search"; ca <- if (identical(ca, "search")) "search" else as.numeric(ca)
+      rv$ps_saved <- NULL
+      rv$psearch <- shiny::withProgress(message = "Searching the personas", value = 0.5, tryCatch(
+        persona_search(run, o, input$ps_target %||% "negative", against = input$ps_against %||% "zero", max_settings = as.integer(input$ps_max %||% 2L), min_adopters = as.integer(input$ps_min %||% 30L), caution = ca, data = p_store$data),
+        error = function(e) { notify(conditionMessage(e), "error", 12); NULL })) })
+    output$ps_out <- shiny::renderUI({ r <- rv$psearch; if (is.null(r)) return(NULL)
+      rel <- identical(r$settings$against, "others")
+      shiny::tagList(tags$h5(sprintf("%s on %s%s. %s [95%% interval]; ** clear of zero also after allowing for the search, * only before.", .wu_cap(.PS_WORDS[[r$targets[[1L]]]]), names(r$targets)[1L],
+                                     if (rel) ", measured against the other adopters" else "", if (rel) "The persona's effect minus the other adopters'" else "Estimate")),
+        .ui_table(persona_search_layout(r)),
+        tags$h5(if (rel) "The same personas: their effect itself, with the interval that allows for the search" else "The same personas against the other adopters: their effect minus the others', with the interval that allows for the search"),
+        .ui_table(persona_search_layout(r, if (rel) "effect" else "vs_rest", "search")[, -"evidence"]),
+        tags$ul(class = "bsc-note", lapply(r$notes, tags$li))) })
+    on(input$ps_use, { r <- rv$psearch; f <- p_form(); if (is.null(r) || is.null(f) || !is.null(f$error)) return(notify("Search first.", "warning"))
+      for (i in 1:3) { p <- if (i <= length(r$definitions)) r$definitions[[i]] else list()
+        shiny::updateTextInput(session, paste0("p_name_", i), value = if (length(p)) names(r$definitions)[i] else paste("Persona", LETTERS[i]))
+        for (k in seq_along(f$rows)) shiny::updateSelectInput(session, paste0("p_", k, "_", i), selected = as.character(p[[f$rows[[k]]$key]] %||% "")) }
+      notify("The first three are in the form below: press Estimate for both readings and their differences.") })
+    on(input$ps_save, { r <- rv$psearch; if (is.null(r)) return(notify("Nothing searched yet.", "warning")); d <- file.path(out_dir, "tables"); st <- stamp(); nm <- gsub("[^A-Za-z0-9_.-]", "_", r$run)
+      ttl <- sprintf("Persona search, %s on %s, run %s (%s personas searched)", .PS_WORDS[[r$targets[[1L]]]], names(r$targets)[1L], r$run, .fmt_n(r$searched))
+      .save_table(persona_search_layout(r), d, sprintf("%s_persona_search_%s", nm, st), ttl); .save_table(r$effects, d, sprintf("%s_persona_search_effects_%s", nm, st), paste(ttl, "- every figure"))
+      .save_table(r$candidates, d, sprintf("%s_persona_search_candidates_%s", nm, st), paste(ttl, "- every persona searched"))
+      rv$ps_saved <- sprintf("Saved under %s: %s_persona_search_{, effects_, candidates_}%s (csv, md, tex).", d, nm, st) })
+    output$ps_saved <- shiny::renderUI({ if (is.null(rv$ps_saved)) NULL else tags$p(class = "bsc-ok", rv$ps_saved) })
     output$p_grid <- shiny::renderUI({ f <- p_form()
       if (is.null(f)) return(tags$p(class = "bsc-note", "Choose a run above."))
       if (!is.null(f$error)) return(tags$p(class = "bsc-warn", f$error))

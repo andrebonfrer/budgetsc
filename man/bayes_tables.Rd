@@ -58,4 +58,8 @@ until Stage 2 is fitted again (\code{\link[=job_redo]{job_redo()}}). (2) The cha
 the average effect is below 100 and below a quarter of the draws. Its posterior summaries then depend on where the
 chain happened to be and are far too narrow; this happens when omega is small next to the uncertainty of each
 adopter's effect.
+
+The attribute \code{fitted_with} is a data.table with one row per outcome: the version of scmBayesPost that drew the result
+(\code{source} says whether it was recorded with the result or is the version installed when the run was registered), and,
+for results of budgetsc 0.7.2 or later, the version of budgetsc and the time of the fit.
 }

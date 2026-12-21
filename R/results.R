@@ -450,6 +450,10 @@ headline_layout <- function(x, layout = c("outcome", "run", "glance"), which = N
 #' the average effect is below 100 and below a quarter of the draws. Its posterior summaries then depend on where the
 #' chain happened to be and are far too narrow; this happens when omega is small next to the uncertainty of each
 #' adopter's effect.
+#'
+#' The attribute `fitted_with` is a data.table with one row per outcome: the version of scmBayesPost that drew the result
+#' (`source` says whether it was recorded with the result or is the version installed when the run was registered), and,
+#' for results of budgetsc 0.7.2 or later, the version of budgetsc and the time of the fit.
 #' @param run A `bsc_run`, or a run id or name.
 #' @param outcomes Outcomes; default all of the run's that are finished.
 #' @param what Tables to return: any of `population`, `hyper`, `moderators`, `profiles`, `adopters`, `sampler` (the
@@ -533,11 +537,11 @@ bayes_tables <- function(run, outcomes = NULL, what = c("population", "hyper", "
     sam <- data.table::rbindlist(lapply(names(chk), function(n) data.table::data.table(outcome = o, quantity = n, draws = length(chk[[n]]), ess = .ess(chk[[n]]), split_z = .split_z(chk[[n]]))))
     sam[, flag := (is.finite(ess) & ess < 200) | (is.finite(split_z) & abs(split_z) > 2)]
     list(population = pop, hyper = data.table::rbindlist(hyp), moderators = mod, profiles = pro, adopters = ado, sampler = sam,
-         fit = list(sampler = .sampler_of(run, res), n_cols = if (is.null(G)) 0L else ncol(G)),
+         fit = list(sampler = .sampler_of(run, res), n_cols = if (is.null(G)) 0L else ncol(G), fitted_with = res$fitted_with),
          units = data.table::data.table(outcome = o, customer_id = as.character(g$treated_ids), mean = um, sd = apply(td, 2, stats::sd), p_below_0 = pneg),
          trace =data.table::data.table(outcome = o, draw = seq_len(nrow(avg)), effect = avg[, k_tr], sigma = sqrt(post$sigma2_samples)))
   }
-  per <- lapply(outs, function(o) .cached(run$dir, paste0("bayes_", o), .stamp(file.path(run$dir, "post", paste0(o, ".rds"))), cache, function() one(o)))
+  per <- lapply(outs, function(o) .cached(run$dir, paste0("bayes_", o), paste(.stamp(file.path(run$dir, "post", paste0(o, ".rds"))), "fw"), cache, function() one(o)))
   names(per) <- outs; per <- per[!vapply(per, is.null, TRUE)]
   bind <- function(k) { l <- unname(lapply(per, `[[`, k)); l <- l[!vapply(l, is.null, TRUE)]; if (length(l)) data.table::rbindlist(l, fill = TRUE) else NULL }
   out <- stats::setNames(lapply(what, bind), what)
@@ -547,8 +551,13 @@ bayes_tables <- function(run, outcomes = NULL, what = c("population", "hyper", "
     n_cols <- max(vapply(per, function(x) as.integer(x$fit$n_cols %||% (if (is.null(x$moderators)) 0L else nrow(x$moderators))), 0L))
     note <- .sampler_note(run, lapply(per, function(x) x$fit$sampler %||% .sampler_of(run, list())), n_cols)
     mx <- data.table::rbindlist(lapply(names(per), function(o) { sm <- per[[o]]$sampler; sm <- sm[sm$quantity == "effect", ]; if (!nrow(sm)) NULL else data.table::data.table(outcome = o, ess = sm$ess[1], draws = sm$draws[1]) }))
+    attr(out, "old_sampler") <- !is.null(note)                                         # the moderators were drawn before the sampler's correction
     note <- c(note, if (nrow(mx)) .mix_note(mx$outcome, mx$ess, mx$draws))
     if (length(note)) attr(out, "note") <- note
+    ## what fitted each outcome, for a write-up: the sampler's version (see .sampler_of) and, from budgetsc 0.7.2 on, budgetsc's and the time
+    attr(out, "fitted_with") <- data.table::rbindlist(lapply(names(per), function(o) { f <- per[[o]]$fit; w <- f$fitted_with
+      data.table::data.table(outcome = o, scmBayesPost = as.character(f$sampler$version %||% NA_character_), source = as.character(f$sampler$source %||% NA_character_),
+                             budgetsc = as.character(w$budgetsc %||% NA_character_), at = as.character(w$at %||% NA_character_)) }))
   }
   out
 }

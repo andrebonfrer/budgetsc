@@ -89,7 +89,10 @@
 # The rows of the persona form of run_app(): one per moderator that can be set, with its choices and how many adopters each has.
 .persona_rows <- function(run) {
   o <- run$spec$post$outcomes; o <- o[file.exists(file.path(run$dir, "post", paste0(o, ".rds")))]
-  d <- .persona_data(run, if (length(o)) o[1L] else NULL); rows <- list(); seen <- character(0); follow <- character(0)
+  .persona_rows_d(.persona_data(run, if (length(o)) o[1L] else NULL))
+}
+.persona_rows_d <- function(d) {
+  rows <- list(); seen <- character(0); follow <- character(0)
   lab <- function(lv, n) stats::setNames(lv, sprintf("%s  (%s)", names(lv) %||% lv, .fmt_n(n)))
   for (v in d$vars) {
     g <- Filter(function(g) v %in% g$members, d$groups)
