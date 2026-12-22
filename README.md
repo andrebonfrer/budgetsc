@@ -65,6 +65,40 @@ plot_personas(pe)
 
 In the interface: Moderators, sub-tab Personas, three personas side by side.
 
+### Finding personas (0.7.3)
+
+`persona_search()` looks through every persona the moderators can describe for the most negative, most positive or most
+typical effect on an outcome. Personas are ranked on a cautious value (the estimate moved against the target by its
+noise, the less favourable of the model's and the model-free estimate), and each listed persona carries an interval that
+allows for the number of personas searched. Personas found this way are exploratory.
+
+```r
+ps <- persona_search("model1_fwb_plain", "numarrears", "negative", root = root)   # the effect itself
+ps                                                                                 # ** holds after allowing for the search
+persona_search("model1_fwb_plain", "numarrears", "negative", against = "others", root = root)   # who stands out from the rest
+persona_search("model1_fwb_plain", c("numarrears", "weekly_signins"), c("negative", "positive"),
+               within = list(gender = "F"), max_settings = 3, root = root)
+persona_layout(persona_effects("model1_fwb_plain", ps$definitions[1:3], root = root))          # both readings of the first three
+```
+
+In the interface: Moderators, sub-tab Personas, "Find personas with a target effect".
+
+### A write-up of runs (0.7.3)
+
+`run_writeup()` writes what finished runs found as a document for readers who were not at the analysis: the headline
+results and the moderators in sentences, the tables behind them, the checks and the figures. One HTML file that opens in
+any browser and prints, the same text as Markdown, and LaTeX for the paper. Nothing is fitted to write it.
+
+```r
+w <- run_writeup(c("model1_fwb_plain", "two_launch_fwb_plain"), root = root,
+                 status = "Draft for review. Not for circulation.")
+w$documents[[1]]$html        # <root>/Revision/app/writeups/<name>/<name>.html, with .md, .tex and the figures beside it
+run_writeup("model1_fwb_plain", root = root, labels = c(numarrears = "arrears per week"), figures = c("gap", "moderators"))
+```
+
+An effect is called supported only when the model's interval and the model-free interval both exclude zero with the same
+sign (`headline_reading()`). In the interface: the Write-up tab, for the runs in view.
+
 Stage 2 needs scmBayesPost 0.4.10 or later. Earlier versions drew the moderator coefficients with the wrong covariance,
 and their chains did not mix where the unexplained spread of the effects is small. A run fitted before is marked where
 its results are read; `job_redo(run)` followed by a worker fits its Stage 2 again on the same twins.

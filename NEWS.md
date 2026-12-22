@@ -1,3 +1,39 @@
+# budgetsc 0.7.3
+
+A write-up of runs for readers who were not at the analysis, and a search for personas with a target effect.
+
+* **Write-up.** `run_writeup(runs)` writes one document from the stored results of finished runs: a summary, how to read
+  it, and for each run what was compared, the headline results and the moderators whose 95% interval excludes zero in
+  sentences, the tables behind them, the checks (fit of the twins, the held-out weeks, the sampler), the figures and the
+  settings; with several runs, the runs side by side. Nothing is fitted to write it, and it holds averages over adopters
+  only. Formats: one HTML file that opens in any browser and prints (figures inside the file, no network, no script),
+  Markdown, and LaTeX to read into a paper (`\input`; tables as booktabs, figures also saved as PDF) with a small
+  wrapper that compiles on its own. `combine = FALSE` writes one document per run; `labels` renames outcomes and
+  moderators; `status` sets the line under the title.
+* **What the sentences claim.** `headline_reading()` adds to a headline table whether the model's interval and the
+  model-free interval both exclude zero with the same sign. Only then is an effect called supported; an effect in the
+  model alone is called not confirmed, and an outcome whose chain did not mix is reported model-free only. A gap that was
+  already there in the held-out weeks is said beside the effect. Moderators are reported with the number that would
+  exclude zero by chance; a run fitted with scmBayesPost before 0.4.10 gets its moderator table for the record and no
+  sentences. The spread of the effects and the share of variance the moderators explain are left out of the write-up.
+* **Write-up tab** in `run_app()`: title, status line, outcomes, figures, one document for the runs in view or one per
+  run; the document opens in the tab and in the browser. Files go to `<root>/Revision/app/writeups/<name>/`.
+* **Persona search.** `persona_search(run, outcome, target)` looks through every persona the moderators of a run can
+  describe (up to `max_settings` settings, at least `min_adopters` adopters) for the most negative, the most positive or
+  the most typical effect. The most extreme estimate is nearly always a small group that is extreme by chance, so
+  personas are ranked on a cautious value: the estimate moved against the target by its noise, computed from the
+  posterior draws and model-free (a Bayesian bootstrap over adopters), the less favourable of the two. By default the
+  move is as large as the search itself calls for: the 95% quantile, over draws, of the largest standardised deviation
+  across all searched personas, which also gives each listed persona an interval that allows for the search.
+  `against = "others"` ranks on the persona's effect minus that of the other adopters. A setting is kept only when it
+  improves the rank, and listed personas must differ in who they are (`distinct`). `within` searches inside a persona,
+  `vary` names the moderators to use, several outcomes can each have a target. `persona_search_layout()` lays the result
+  out; `$definitions` goes straight into `persona_effects()`.
+* **Personas sub-tab**: "Find personas with a target effect" runs the search for one outcome and puts the first three
+  into the form.
+* `bayes_tables()` returns the versions that fitted each outcome as attribute `fitted_with`, and whether the moderators
+  were drawn before the sampler's correction as `old_sampler`. Stored tables are computed once more for it.
+
 # budgetsc 0.7.2
 
 Personas, and guards against two faults of the sampler that scmBayesPost 0.4.10 corrects.
