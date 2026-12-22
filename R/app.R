@@ -232,7 +232,14 @@ document.addEventListener('click', function(e) {
         sec("8. Sampler",
           shiny::conditionalPanel("output.b_remote_on", shiny::checkboxInput("b_keep_sampler", "Keep the sampler settings of the run it builds on", TRUE, width = "100%")),
           row(col(3, shiny::selectInput("b_backend", "Second stage", c("Gap regression, adopters only" = "scmbayes_gap", "Levels, weighted" = "scmbayes", "Stand-in (dry run)" = "stub"))),
-              col(3, shiny::numericInput("b_iter", "Iterations", 2000, min = 100, step = 500)), col(3, shiny::numericInput("b_burn", "Burn-in", 1000, min = 0, step = 500)), col(3, shiny::numericInput("b_seed", "Seed", 1, min = 1)))),
+              col(3, shiny::numericInput("b_iter", "Iterations", 2000, min = 100, step = 500)), col(3, shiny::numericInput("b_burn", "Burn-in", 1000, min = 0, step = 500)), col(3, shiny::numericInput("b_seed", "Seed", 1, min = 1))),
+          row(col(6, shiny::selectInput("b_prior", "Priors of the second stage", width = "100%",
+                                        c("In the outcome's own units (as before)" = "outcome-units", "Scaled to each outcome" = "scaled"))),
+              col(6, note("In the outcome's own units, the prior on the spread of adopters' effects says that the spread is about 0.5 whatever the outcome. ",
+                          "For an outcome in small units, such as a number of arrears, that holds the reported spread up (not below about 0.04 with a thousand adopters) and widens the moderator intervals. ",
+                          "For an outcome in dollars it can hold the spread down and narrow them, and the prior on the moderator coefficients is not flat either. ",
+                          "Scaled to each outcome, every prior takes its scale from the data and the model is the same whatever the units; it needs scmBayesPost 0.4.11 or later. ",
+                          "To compare the two on a finished run, start from that run, keep its twins, and change only this.")))),
         sec("Variables in the panel",
           note("The lists above offer the series and moderators that registered runs have used. Read the columns of a run's panel to choose among all of them (reads the panel once)."),
           shiny::actionButton("b_scan", "Read the columns of the starting run's panel"), shiny::uiOutput("b_columns"))),
@@ -391,6 +398,10 @@ document.addEventListener('click', function(e) {
         tags$li(tags$b("A chain that did not mix"), " is named in red under the Headline table and in Moderators. Its draws of the average effect are so autocorrelated (effective sample size below 100) that they cover only part of the posterior: ",
                 "the mean and the interval then depend on where the chain happened to be, and another seed gives another answer. scmBayesPost before 0.4.10 did this wherever the unexplained spread of the effects (omega) ",
                 "is small next to the uncertainty of each adopter's effect; fitting Stage 2 again with 0.4.10 or later cures it. Until then use the model-free estimates for such an outcome."),
+        tags$li(tags$b("Where a prior speaks."), " The default priors of the second stage are in the outcome's own units, the same numbers for every outcome. The prior on the spread of adopters' effects (omega) says that it is about 0.5 whatever the outcome: ",
+                "for an outcome in small units it holds the reported spread up and the moderator intervals are too wide; for an outcome in large units it can hold the spread down and they are too narrow, and the prior on the moderator coefficients pulls them toward zero. ",
+                "Moderators names in red the outcomes where the stored results show this. Choosing \"Scaled to each outcome\" in Specify, section 8, with the twins of the run kept, fits Stage 2 again as a new run with every scale taken from the data (",
+                tags$code("priors_scaled()"), "; scmBayesPost 0.4.11 or later). The model-free estimates do not depend on any prior."),
         tags$li("With a two-sided trend the effect is the jump at adoption, not the average post effect."),
         tags$li("A held-out shift that is as large as the effect says the gap opened before the budget was set."),
         tags$li("Where a design masks post weeks, late event weeks rest on few adopters; the gap figure draws them faint."),
@@ -403,7 +414,8 @@ document.addEventListener('click', function(e) {
       tags$p("A model can be specified on a machine that has neither the panel nor the runs. Start the interface there on any folder with ",
              tags$code("run_app(\"~/budgetsc_specs\", script_root = \"/nfs/project\")"), ", or set the folder under \"The script\" in Specify. ",
              "\"Save the code as a script\" then writes the model for that folder. Carried over and run with ", tags$code("Rscript"), ", the script checks the names against the panel, registers the run, ",
-             "fits Stage 1 and Stage 2, summarises, and prints and saves the tables and figures. The run id shown here is the id it gets there."),
+             "fits Stage 1 and Stage 2, summarises, and prints and saves the tables and figures. The run id shown here is the id it gets there, if both sessions sort names alike (a C locale sorts capitals first, a UTF-8 locale does not); ",
+             "either way a specification is registered once."),
       tags$ul(
         tags$li("Start from a design for a model with its own twins."),
         tags$li("Start from a run registered in this folder to build on a model you specified here before. Its script has to be run on the other machine first."),
@@ -519,6 +531,7 @@ document.addEventListener('click', function(e) {
         li("First level", tags$code(sp$post$f_X %||% "~ 1 + budgetdummy"), sprintf("  (%s)", first_level_label(sp$post$f_X))),
         li("Second level", tags$code(sp$post$f_Z %||% "")),
         li("Sampler", sprintf("%s; %s iterations, %s burn-in, seed %s", sp$post$backend, sp$post$gibbs$n_iter, sp$post$gibbs$burn_in, sp$post$gibbs$seed)),
+        li("Priors", .priors_label(sp)),
         li("Panel", sp$data$panel_file), if (nzchar(sp$notes %||% "")) li("Notes", sp$notes)),
         if (!is.null(fun)) tagList_funnel(fun))
     })
@@ -559,7 +572,7 @@ document.addEventListener('click', function(e) {
       shiny::updateTextInput(session, "b_fx", value = spec$post$f_X %||% "~ 1 + budgetdummy"); shiny::updateTextInput(session, "b_tr_col", value = spec$post$tr_col %||% "budgetdummy")
       shiny::updateCheckboxInput(session, "b_hw_same", value = identical(hwp, me)); up_n("b_hw_post", hwp)
       shiny::updateSelectizeInput(session, "b_mods", choices = mods, selected = mt)
-      shiny::updateSelectInput(session, "b_backend", selected = spec$post$backend %||% "scmbayes_gap"); up_n("b_iter", spec$post$gibbs$n_iter); up_n("b_burn", spec$post$gibbs$burn_in); up_n("b_seed", spec$post$gibbs$seed)
+      shiny::updateSelectInput(session, "b_backend", selected = spec$post$backend %||% "scmbayes_gap"); shiny::updateSelectInput(session, "b_prior", selected = .priors_choice(spec)); up_n("b_iter", spec$post$gibbs$n_iter); up_n("b_burn", spec$post$gibbs$burn_in); up_n("b_seed", spec$post$gibbs$seed)
       shiny::updateCheckboxInput(session, "b_reuse", value = !is.null(run))        # from a registered run the usual wish is a Stage 2 variant on its twins
     }
     load_design <- function(key) { s <- try_or(spec_from_design(key), "design"); if (!is.null(s)) { pr <- design_presets(); rv$cols <- NULL; set_base(s, attr(s, "code"), pr$label[match(key, pr$design)]) } }
@@ -615,7 +628,7 @@ document.addEventListener('click', function(e) {
            filters = Filter(Negate(is.null), list(min_pre_weeks = n(input$b_f_pre), min_cats = n(input$b_f_cats), n_budgets_min = n(input$b_f_budgets), pct_income_thresh = n(input$b_f_pct))),
            outcomes = input$b_outcomes, f_X = if (custom) input$b_fx else first_level_formula(isTRUE(input$b_heldout), input$b_trend %||% "none"),
            f_Z = moderator_formula(input$b_mods %||% character(0), tr_col), tr_col = tr_col, heldout_weeks = if (isTRUE(input$b_hw_same)) NULL else n(input$b_hw_post),
-           backend = input$b_backend, n_iter = n(input$b_iter), burn_in = n(input$b_burn), seed = n(input$b_seed))
+           backend = input$b_backend, n_iter = n(input$b_iter), burn_in = n(input$b_burn), seed = n(input$b_seed), priors = input$b_prior)
     })
     built <- shiny::reactive({ b <- rv$base; shiny::req(b); x <- choices()
       if (!is.null(b$remote)) {
@@ -623,7 +636,7 @@ document.addEventListener('click', function(e) {
         if (!isTRUE(input$b_keep_out)) { if (!length(x$outcomes)) return(list(error = "Choose at least one outcome, or keep the outcomes of the run.")); k$outcomes <- x$outcomes }
         if (!isTRUE(input$b_keep_fx)) { k$f_X <- x$f_X; if (!identical(x$tr_col, "budgetdummy")) k$tr_col <- x$tr_col; k["heldout_weeks"] <- list(x$heldout_weeks) }
         if (!isTRUE(input$b_keep_mods)) k$f_Z <- x$f_Z
-        if (!isTRUE(input$b_keep_sampler)) k <- c(k, Filter(Negate(is.null), list(backend = x$backend, n_iter = x$n_iter, burn_in = x$burn_in, seed = x$seed)))
+        if (!isTRUE(input$b_keep_sampler)) k <- c(k, Filter(Negate(is.null), list(backend = x$backend, n_iter = x$n_iter, burn_in = x$burn_in, seed = x$seed, priors = x$priors)))
         if (!nzchar(k$name)) return(list(error = "Give the new run a name."))
         if (!is.null(k$f_X) && is.null(.fx_terms(k$f_X))) return(list(error = paste("The first-level formula does not parse:", k$f_X)))
         return(list(remote = b$remote, x = k))
@@ -641,7 +654,8 @@ document.addEventListener('click', function(e) {
             tags$li("Outcomes: ", if (is.null(k$outcomes)) as_run else paste(k$outcomes, collapse = ", ")),
             tags$li("First level: ", if (is.null(k$f_X)) as_run else shiny::tagList(tags$code(k$f_X), sprintf(" (%s)", first_level_label(k$f_X)))),
             tags$li("Second level: ", if (is.null(k$f_Z)) as_run else shiny::tagList(tags$code(k$f_Z), sprintf(" (%d moderator terms)", length(moderator_terms(k$f_Z))))),
-            tags$li("Sampler: ", if (is.null(k$n_iter) && is.null(k$backend)) as_run else sprintf("%s iterations, %s burn-in", k$n_iter %||% "?", k$burn_in %||% "?"))),
+            tags$li("Sampler: ", if (is.null(k$n_iter) && is.null(k$backend)) as_run else sprintf("%s iterations, %s burn-in; priors %s", k$n_iter %||% "?", k$burn_in %||% "?",
+                                                                                                    if (is.null(k$priors)) "as in that run" else .priors_choice_label(k$priors)))),
           if (!nset) tags$ul(class = "bsc-warn", style = "padding-left: 18px;", tags$li("Nothing is changed yet: untick one of the \"Keep ...\" boxes in sections 5 to 8 and choose.")),
           tags$p(class = "bsc-note", "The run id is given where the script runs: it depends on that run's specification. The run cannot be registered here. ",
                  if (isTRUE(input$b_script_check)) "The script checks the names against that run's panel before anything is fitted." else "The names are not checked: tick the check below.")))
@@ -676,7 +690,7 @@ document.addEventListener('click', function(e) {
           tags$li(sprintf("Stage 2: %d outcome%s, %s", length(sp$post$outcomes), if (length(sp$post$outcomes) == 1L) "" else "s", paste(sp$post$outcomes, collapse = ", "))),
           tags$li("First level: ", tags$code(sp$post$f_X %||% "~ 1 + budgetdummy"), sprintf(" (%s)", first_level_label(sp$post$f_X))),
           tags$li("Second level: ", tags$code(sp$post$f_Z), sprintf(" (%d moderator term%s)", length(moderator_terms(sp$post$f_Z)), if (length(moderator_terms(sp$post$f_Z)) == 1L) "" else "s")),
-          tags$li(sprintf("Sampler: %s iterations, %s burn-in", sp$post$gibbs$n_iter, sp$post$gibbs$burn_in))),
+          tags$li(sprintf("Sampler: %s iterations, %s burn-in; priors %s", sp$post$gibbs$n_iter, sp$post$gibbs$burn_in, .priors_choice_label(.priors_choice(sp))))),
         if (length(warn)) tags$ul(class = "bsc-warn", style = "padding-left: 18px;", lapply(warn, tags$li)),
         if (!is.null(hint)) tags$p(class = "bsc-note", hint))
     })

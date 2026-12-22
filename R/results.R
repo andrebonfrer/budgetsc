@@ -444,7 +444,7 @@ headline_layout <- function(x, layout = c("outcome", "run", "glance"), which = N
 #' The posterior sd of the average effect is too small as a standard error; read it beside the model-free intervals of
 #' [headline_table()].
 #'
-#' The result carries an attribute `note` (a character vector) in two cases. (1) The moderator coefficients were drawn
+#' The result carries an attribute `note` (a character vector) in three cases; the third is described below. (1) The moderator coefficients were drawn
 #' with scmBayesPost before 0.4.10: that sampler drew them with the wrong covariance, so their intervals are not reliable
 #' until Stage 2 is fitted again ([job_redo()]). (2) The chain did not mix for an outcome: the effective sample size of
 #' the average effect is below 100 and below a quarter of the draws. Its posterior summaries then depend on where the
@@ -454,6 +454,18 @@ headline_layout <- function(x, layout = c("outcome", "run", "glance"), which = N
 #' The attribute `fitted_with` is a data.table with one row per outcome: the version of scmBayesPost that drew the result
 #' (`source` says whether it was recorded with the result or is the version installed when the run was registered), and,
 #' for results of budgetsc 0.7.2 or later, the version of budgetsc and the time of the fit.
+#'
+#' The attribute `prior` is a data.table with one row per outcome that says what the priors of the second stage did:
+#' `prior` and `draw` (the prior on the spread of adopters' effects and how it was drawn), `a`, `b` and `floor` (inverse
+#' gamma: its parameters and the value below which it does not let the reported spread fall with this many adopters) or
+#' `scale` (half-Cauchy: its scale for the effect, an upper bound on the spread taken from the data), `spread` and
+#' `spread_sd` (posterior mean and sd of the spread), `at_floor` (the spread sits at the floor: below 1.5 times it),
+#' `prior_lo`, `prior_hi` and `at_prior` (the central 90% range of what the inverse gamma says about the spread, and
+#' whether the posterior is that prior itself: its mean inside the range and at least half as uncertain as the prior),
+#' `gamma_prior_sd` and `gamma_pull` (the prior standard deviation of the moderator coefficients, and how far it pulls
+#' the least precisely estimated coefficient toward zero: its posterior variance over the prior variance). Where
+#' `at_floor` or `at_prior` holds, or `gamma_pull` is above 0.05, the prior and not the data set that part of the result,
+#' and `note` says so (3); fitting Stage 2 again with [priors_scaled()] settles it.
 #' @param run A `bsc_run`, or a run id or name.
 #' @param outcomes Outcomes; default all of the run's that are finished.
 #' @param what Tables to return: any of `population`, `hyper`, `moderators`, `profiles`, `adopters`, `sampler` (the
@@ -537,11 +549,13 @@ bayes_tables <- function(run, outcomes = NULL, what = c("population", "hyper", "
     sam <- data.table::rbindlist(lapply(names(chk), function(n) data.table::data.table(outcome = o, quantity = n, draws = length(chk[[n]]), ess = .ess(chk[[n]]), split_z = .split_z(chk[[n]]))))
     sam[, flag := (is.finite(ess) & ess < 200) | (is.finite(split_z) & abs(split_z) > 2)]
     list(population = pop, hyper = data.table::rbindlist(hyp), moderators = mod, profiles = pro, adopters = ado, sampler = sam,
-         fit = list(sampler = .sampler_of(run, res), n_cols = if (is.null(G)) 0L else ncol(G), fitted_with = res$fitted_with),
+         fit = list(sampler = .sampler_of(run, res), n_cols = if (is.null(G)) 0L else ncol(G), fitted_with = res$fitted_with,
+                    prior = .prior_of(sp, res), J = J, k_tr = k_tr, spread = if (!is.null(om) && ncol(om) >= k_tr) mean(om[, k_tr]) else NA_real_,
+                    spread_sd = if (!is.null(om) && ncol(om) >= k_tr) stats::sd(om[, k_tr]) else NA_real_, gamma_sd_max = if (is.null(G)) NA_real_ else max(apply(G, 2L, stats::sd))),
          units = data.table::data.table(outcome = o, customer_id = as.character(g$treated_ids), mean = um, sd = apply(td, 2, stats::sd), p_below_0 = pneg),
          trace =data.table::data.table(outcome = o, draw = seq_len(nrow(avg)), effect = avg[, k_tr], sigma = sqrt(post$sigma2_samples)))
   }
-  per <- lapply(outs, function(o) .cached(run$dir, paste0("bayes_", o), paste(.stamp(file.path(run$dir, "post", paste0(o, ".rds"))), "fw"), cache, function() one(o)))
+  per <- lapply(outs, function(o) .cached(run$dir, paste0("bayes_", o), paste(.stamp(file.path(run$dir, "post", paste0(o, ".rds"))), "fw pr3"), cache, function() one(o)))
   names(per) <- outs; per <- per[!vapply(per, is.null, TRUE)]
   bind <- function(k) { l <- unname(lapply(per, `[[`, k)); l <- l[!vapply(l, is.null, TRUE)]; if (length(l)) data.table::rbindlist(l, fill = TRUE) else NULL }
   out <- stats::setNames(lapply(what, bind), what)
@@ -553,6 +567,9 @@ bayes_tables <- function(run, outcomes = NULL, what = c("population", "hyper", "
     mx <- data.table::rbindlist(lapply(names(per), function(o) { sm <- per[[o]]$sampler; sm <- sm[sm$quantity == "effect", ]; if (!nrow(sm)) NULL else data.table::data.table(outcome = o, ess = sm$ess[1], draws = sm$draws[1]) }))
     attr(out, "old_sampler") <- !is.null(note)                                         # the moderators were drawn before the sampler's correction
     note <- c(note, if (nrow(mx)) .mix_note(mx$outcome, mx$ess, mx$draws))
+    ## the prior on the spread each outcome was fitted with, and whether its reported spread sits at that prior's floor
+    pt <- .prior_table(per); if (!is.null(pt) && nrow(pt)) attr(out, "prior") <- pt
+    note <- c(note, .prior_note(pt))
     if (length(note)) attr(out, "note") <- note
     ## what fitted each outcome, for a write-up: the sampler's version (see .sampler_of) and, from budgetsc 0.7.2 on, budgetsc's and the time
     attr(out, "fitted_with") <- data.table::rbindlist(lapply(names(per), function(o) { f <- per[[o]]$fit; w <- f$fitted_with

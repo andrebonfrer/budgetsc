@@ -143,3 +143,21 @@ test_that("a job whose stored f_Z is not a formula fails with a message that quo
     expect_match(err, '"age \\+ income_mean"')
   })
 })
+
+test_that("a specification registered under another id is found by its content, not registered twice", {
+  ## run ids follow the session's sort order of names (C: capitals first; UTF-8: not). A run registered under the other
+  ## order has an id that spec_id() does not give here: simulated by renaming a registered run.
+  s <- spec_main("name" = "content_check"); root <- tempfile(); dir.create(root)
+  r1 <- run_register(s, root); expect_identical(r1$id, spec_id(s)); other <- "0123456789"
+  file.rename(r1$dir, file.path(root, "Runs", other)); reg <- registry_read(root); reg[, run_id := other]; data.table::fwrite(reg, file.path(root, "Runs", "registry.csv"))
+  expect_message(r2 <- run_register(s, root), "sorts names differently"); expect_identical(r2$id, other); expect_identical(basename(r2$dir), other)
+  expect_identical(nrow(registry_read(root)), 1L); expect_false(dir.exists(file.path(root, "Runs", spec_id(s))))
+  expect_message(r2b <- run_register(spec_modify(s, "name" = "another name"), root), "using that run"); expect_identical(r2b$id, other)        # the name is not part of a specification
+  r3 <- expect_silent(run_register(spec_modify(s, "sample.n_lags" = 22L), root)); expect_false(identical(r3$id, other)); expect_identical(nrow(registry_read(root)), 2L)   # another specification is a new run
+  expect_silent(r3b <- run_register(spec_modify(s, "sample.n_lags" = 22L), root)); expect_identical(r3b$id, r3$id)                              # found by id, as before
+  ## the content form sorts names in byte order whatever the session, and differs when anything but name and notes differs
+  cn <- budgetsc:::.canonicalise(list(b = 1, a = 2, Z = list(y = 1L, X = "u")), radix = TRUE); expect_identical(names(cn), c("Z", "a", "b")); expect_identical(names(cn$Z), c("X", "y"))
+  expect_identical(budgetsc:::.spec_content(s), budgetsc:::.spec_content(spec_modify(s, "name" = "x", "notes" = "y")))
+  expect_false(identical(budgetsc:::.spec_content(s), budgetsc:::.spec_content(spec_modify(s, "post.priors" = priors_scaled()))))
+  expect_identical(budgetsc:::.spec_content(readRDS(file.path(root, "Runs", other, "spec.rds"))), budgetsc:::.spec_content(s))                 # a stored copy has the same content
+})

@@ -173,7 +173,8 @@ outcome_families <- function(outcomes, base = NULL) {
 #'   (held-out weeks), `match_outcomes`, `holdout_outcomes`, `band`, `min_post`, `min_eligible_donors`, `max_donors`,
 #'   `solver`, `lambda`, `augment` (`"none"` or `"ridge"`), `augment_lambda` (`NA` = tuned), `filters` (list). Stage 2:
 #'   `outcomes`, `f_X`, `f_Z`, `tr_col`, `heldout_weeks` (`NULL` = as matched; left out together with a `sc_from`, the
-#'   base's own setting is kept), `backend`, `n_iter`, `burn_in`, `seed`. Also `name`, `notes`, `sc_from`.
+#'   base's own setting is kept), `backend`, `n_iter`, `burn_in`, `seed`, `priors` (`"scaled"`: the priors scaled to each
+#'   outcome, [priors_scaled()]; `"outcome-units"`: the default priors). Also `name`, `notes`, `sc_from`.
 #' @return The validated `bsc_spec`.
 #' @export
 spec_apply <- function(base, x) {
@@ -225,6 +226,12 @@ spec_apply <- function(base, x) {
     if (!identical(as.integer(s$post$heldout_weeks %||% me), target)) setp("post.heldout_weeks", target)
   }
   put("post.backend", x$backend); put("post.gibbs.n_iter", int(x$n_iter)); put("post.gibbs.burn_in", int(x$burn_in)); put("post.gibbs.seed", int(x$seed))
+  if (!is.null(x$priors) && nzchar(x$priors)) {
+    if (!x$priors %in% .PRIOR_CHOICES) stop("spec_apply(): priors must be \"scaled\" or \"outcome-units\".", call. = FALSE)
+    ## "scaled": priors_scaled(), every scale from the data. "outcome-units": the default priors, in the outcome's own units.
+    ## A model that does not change the choice keeps its priors as they are, and with them its run id.
+    if (!identical(.priors_choice(s), x$priors)) setp("post.priors", if (x$priors == "scaled") priors_scaled() else spec_default()$post$priors)
+  }
   class(s) <- c("bsc_spec", "list")
   spec_validate(s)
 }
@@ -295,13 +302,16 @@ spec_compare <- function(runs, root = NULL, max_chars = 90L) {
 }
 
 # The lines every written script starts and ends with (see spec_code() and spec_code_variant()).
-.script_head <- function(name, script_root, header) {
-  ver <- tryCatch(as.character(utils::packageVersion("budgetsc")), error = function(e) "0.7.1"); when <- format(Sys.time(), "%Y-%m-%d %H:%M")
+# `needs`: the oldest budgetsc that understands the script. A script that sets the priors through the builder needs 0.7.4
+# (an older spec_apply() would ignore the choice and fit with the priors of the run built on), and then the line that
+# requires it is written whatever `header` says.
+.script_head <- function(name, script_root, header, needs = "0.7.1") {
+  ver <- tryCatch(as.character(utils::packageVersion("budgetsc")), error = function(e) needs); when <- format(Sys.time(), "%Y-%m-%d %H:%M")
   paste0(
     if (header) paste0("## ", name, ": a budgetsc run, written by the interface of budgetsc ", ver, " on ", when, "\n",
                        "## Run it where the data are: Rscript <this file>, or source() it. Several copies started at once share the work.\n"),
     "library(budgetsc)\n",
-    if (header) paste0("stopifnot(utils::packageVersion(\"budgetsc\") >= \"0.7.1\")\n"),
+    if (header || needs != "0.7.1") paste0("stopifnot(utils::packageVersion(\"budgetsc\") >= \"", needs, "\")\n"),
     "root <- ", .dep(script_root), "; Sys.setenv(BUDGETSC_ROOT = root)\n",
     if (header) paste0("cat(\"== ", gsub("[\"\\\\]", "", name), ": script written ", when, " ==\\n\")\n"),
     "\n")
@@ -323,7 +333,8 @@ spec_compare <- function(runs, root = NULL, max_chars = 90L) {
 #'
 #' Writes the specification as its base (a design helper, or the specification of a registered run) followed by one
 #' [spec_modify()] call that holds the fields that differ, then the registration, the worker call and the report.
-#' Running the code gives the same run id, here or on another machine: the id depends on the specification only. With
+#' Running the code gives the same run id, here or on another machine: the id depends on the specification only (and on
+#' how the session sorts names, see [spec_id()]; a run registered under the other order is found again by its content). With
 #' `script_root` the code is written for a project folder on another machine, so that a model can be specified where
 #' there are no data and run where the data are.
 #' @param spec The `bsc_spec` to write.
@@ -351,8 +362,10 @@ spec_code <- function(spec, base = NULL, base_code = NULL, root = NULL, stages =
   mods <- c(list(name = spec$name), if (nzchar(spec$notes %||% "") && !identical(spec$notes, base$notes)) list(notes = spec$notes), d)
   args <- paste(sprintf("  \"%s\" = %s", names(mods), vapply(mods, .dep, "")), collapse = ",\n")
   id <- tryCatch(spec_id(spec), error = function(e) "?")
+  ## registered here from a session that sorts names differently: the id it has, not the one computed here
+  id <- tryCatch(if (dir.exists(file.path(runs_root(root), id))) id else .registered_twin(spec, root) %||% id, error = function(e) id)
   paste0(
-    .script_head(spec$name, script_root %||% bsc_root(root), header),
+    .script_head(spec$name, script_root %||% bsc_root(root), header, needs = if (.uses_new_priors(spec)) "0.7.4" else "0.7.1"),
     "spec <- spec_modify(\n  ", sub("\\s+#.*$", "", base_code), ",", if (grepl("\\s#", base_code)) paste0("    ", trimws(regmatches(base_code, regexpr("#.*$", base_code)))), "\n", args, ")\n",
     .script_tail(stages, check, report, workers, paste0("run <- run_register(spec, root)                      # run id ", id)))
 }
@@ -364,7 +377,7 @@ spec_code <- function(spec, base = NULL, base_code = NULL, root = NULL, stages =
 #' not given stays as in that run. The run id is decided there, because it depends on that run's specification.
 #' @param base_run Name or id of the run to build on, as registered where the code will run.
 #' @param x Named list of choices as for [spec_apply()]: `name` (required) and any of `notes`, `outcomes`, `f_X`, `f_Z`,
-#'   `tr_col`, `heldout_weeks`, `backend`, `n_iter`, `burn_in`, `seed`. Stage 1 choices are not accepted: the twins are
+#'   `tr_col`, `heldout_weeks`, `backend`, `n_iter`, `burn_in`, `seed`, `priors`. Stage 1 choices are not accepted: the twins are
 #'   taken as they are.
 #' @param script_root Project folder written into the code.
 #' @inheritParams spec_code
@@ -373,8 +386,9 @@ spec_code <- function(spec, base = NULL, base_code = NULL, root = NULL, stages =
 spec_code_variant <- function(base_run, x, script_root = NULL, stages = c("sc", "post"), check = TRUE, report = TRUE, workers = 1L, header = TRUE) {
   base_run <- trimws(as.character(base_run %||% ""))
   if (length(base_run) != 1L || !nzchar(base_run)) stop("spec_code_variant(): give the name or id of the run to build on.", call. = FALSE)
-  ok <- c("name", "notes", "outcomes", "f_X", "f_Z", "tr_col", "heldout_weeks", "backend", "n_iter", "burn_in", "seed")
+  ok <- c("name", "notes", "outcomes", "f_X", "f_Z", "tr_col", "heldout_weeks", "backend", "n_iter", "burn_in", "seed", "priors")
   bad <- setdiff(names(x), ok)
+  if (!is.null(x$priors) && !x$priors %in% .PRIOR_CHOICES) stop("spec_code_variant(): priors must be \"scaled\" or \"outcome-units\".", call. = FALSE)
   if (length(bad)) stop("spec_code_variant(): not a Stage 2 choice: ", paste(bad, collapse = ", "), ". The sample, weeks and matching are those of the run built on.", call. = FALSE)
   if (is.null(x$name) || !nzchar(trimws(x$name))) stop("spec_code_variant(): the new run needs a name.", call. = FALSE)
   if (!is.null(x$f_X) && is.null(.fx_terms(x$f_X))) stop("spec_code_variant(): the first-level formula does not parse: ", x$f_X, call. = FALSE)
@@ -384,7 +398,7 @@ spec_code_variant <- function(base_run, x, script_root = NULL, stages = c("sc", 
   args <- c("  sc_from = base$id", sprintf("  %s = %s", names(x), vapply(x, .dep, "")))
   args <- args[c(2L, 1L, seq_along(args)[-(1:2)])]                                    # the name first, then the twins
   paste0(
-    .script_head(x$name, script_root %||% bsc_root(NULL), header),
+    .script_head(x$name, script_root %||% bsc_root(NULL), header, needs = if (!is.null(x$priors)) "0.7.4" else "0.7.1"),
     "## A Stage 2 variant of a run on this machine. Its sample, panel and twins are used as they are; what is not set\n",
     "## below stays as in that run.\n",
     "base <- run_load(", .dep(base_run), ", root)\n",

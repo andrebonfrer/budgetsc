@@ -386,6 +386,8 @@ spec_validate <- function(spec) {
   fz <- .get_dotted(spec, "post.f_Z")
   if (!is.null(fz)) tryCatch(.as_formula_checked(fz, "post.f_Z"), error = function(e) problems <<- c(problems, conditionMessage(e)))
 
+  tryCatch(.validate_priors(.get_dotted(spec, "post.priors")), error = function(e) problems <<- c(problems, conditionMessage(e)))
+
   fam <- .get_dotted(spec, "tables.families")
   if (!is.null(fam) && !is.list(fam))
     problems <- c(problems, "tables.families must be a named list of character vectors")
@@ -401,6 +403,14 @@ spec_validate <- function(spec) {
 #'
 #' SHA-1 of the canonicalised spec (fields sorted recursively, dates as
 #' strings) excluding `name` and `notes`, truncated to 10 characters.
+#'
+#' The fields are sorted in the collation order of the session, so the id of one
+#' specification differs between sessions that sort names differently: the C
+#' locale sorts capitals before lower case, a UTF-8 locale does not. Within one
+#' kind of session the id is fixed. [run_register()] finds a specification that
+#' was registered under the other order by its content and returns that run, so
+#' a project folder used from both kinds of session holds each specification
+#' once.
 #' @param spec A `bsc_spec`.
 #' @param full Logical; return the full 40-character hash. Default FALSE.
 #' @return Character scalar.

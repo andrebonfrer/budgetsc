@@ -72,15 +72,19 @@ bsc_log <- function(run, ..., file = "run.log") {
 # unnamed lists of scalars into vectors. Result: a spec hashes identically
 # before and after a YAML round trip (YAML does not preserve integer vs
 # double or character(0) vs list()).
-.canonicalise <- function(x) {
+# Names are sorted with order(), which follows the collation of the session: in the C locale "Sigma_gamma_prior" sorts
+# before "a_sigma_tau_prior", in a UTF-8 locale after it. A hash of this form (spec_id()) therefore differs between
+# sessions whose collation differs. That order is kept, because the ids of registered runs come from it; `radix = TRUE`
+# sorts in byte order whatever the locale and is what content is compared with (.spec_content()).
+.canonicalise <- function(x, radix = FALSE) {
   if (is.null(x) || length(x) == 0L) return(NULL)
   if (inherits(x, "Date")) return(format(x, "%Y-%m-%d"))
   if (is.list(x)) {
-    x <- lapply(x, .canonicalise)
+    x <- lapply(x, .canonicalise, radix = radix)
     x <- x[!vapply(x, is.null, logical(1))]
     if (!length(x)) return(NULL)
     if (!is.null(names(x)) && all(nzchar(names(x)))) {
-      x <- x[order(names(x))]
+      x <- x[if (radix) order(names(x), method = "radix") else order(names(x))]
     } else if (all(vapply(x, function(e) is.atomic(e) && length(e) == 1L, logical(1)))) {
       x <- unlist(x, use.names = FALSE)
       if (is.numeric(x)) x <- as.numeric(x)

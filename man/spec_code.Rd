@@ -48,7 +48,8 @@ A string of R code.
 \description{
 Writes the specification as its base (a design helper, or the specification of a registered run) followed by one
 \code{\link[=spec_modify]{spec_modify()}} call that holds the fields that differ, then the registration, the worker call and the report.
-Running the code gives the same run id, here or on another machine: the id depends on the specification only. With
+Running the code gives the same run id, here or on another machine: the id depends on the specification only (and on
+how the session sorts names, see \code{\link[=spec_id]{spec_id()}}; a run registered under the other order is found again by its content). With
 \code{script_root} the code is written for a project folder on another machine, so that a model can be specified where
 there are no data and run where the data are.
 }

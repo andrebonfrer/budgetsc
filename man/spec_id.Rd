@@ -18,3 +18,12 @@ Character scalar.
 SHA-1 of the canonicalised spec (fields sorted recursively, dates as
 strings) excluding \code{name} and \code{notes}, truncated to 10 characters.
 }
+\details{
+The fields are sorted in the collation order of the session, so the id of one
+specification differs between sessions that sort names differently: the C
+locale sorts capitals before lower case, a UTF-8 locale does not. Within one
+kind of session the id is fixed. \code{\link[=run_register]{run_register()}} finds a specification that
+was registered under the other order by its content and returns that run, so
+a project folder used from both kinds of session holds each specification
+once.
+}

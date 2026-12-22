@@ -53,11 +53,33 @@ registry_read <- function(root = NULL) {
   invisible(row)
 }
 
+# What a specification says, in a form that does not depend on the session: without its name and notes, names in byte
+# order. Two specifications are the same run when this is identical.
+.spec_content <- function(spec) { s <- unclass(spec); s$name <- NULL; s$notes <- NULL; .canonicalise(s, radix = TRUE) }
+
+# The id of a registered run with the same specification, or NULL. spec_id() follows the collation of the session, so
+# the same specification registered from a session that sorts names differently (RStudio in a UTF-8 locale, Rscript
+# from a shell in the C locale) has another id; it is found by content.
+.registered_twin <- function(spec, root = NULL) {
+  reg <- tryCatch(registry_read(root), error = function(e) NULL)
+  if (is.null(reg) || !nrow(reg)) return(NULL)
+  mine <- .spec_content(spec)
+  for (id in rev(unique(reg$run_id))) {
+    f <- file.path(runs_root(root), id, "spec.rds")
+    s <- if (file.exists(f)) tryCatch(readRDS(f), error = function(e) NULL) else NULL
+    if (!is.null(s) && identical(.spec_content(s), mine)) return(id)
+  }
+  NULL
+}
+
 #' Register a run from a specification
 #'
 #' Creates `Runs/<run_id>/`, writes `spec.yml`/`spec.rds` and `provenance.rds`,
 #' and appends a registry row. Registering an identical spec again returns the
-#' existing run (same id) without duplicating anything.
+#' existing run (same id) without duplicating anything. That holds too when the
+#' run was registered from a session in which names sort differently and its id
+#' is therefore not [spec_id()] of the specification here: the registered run is
+#' found by its content and returned under the id it has.
 #'
 #' @param spec A `bsc_spec`.
 #' @param root Project root; see [bsc_root()].
@@ -70,6 +92,13 @@ run_register <- function(spec, root = NULL, package_sha = NULL) {
   id <- spec_id(spec)
   dir <- file.path(runs_root(root), id)
   existing <- dir.exists(dir) && file.exists(file.path(dir, "spec.rds"))
+  if (!existing) {
+    twin <- .registered_twin(spec, root)
+    if (!is.null(twin)) {
+      message("This specification is registered as ", twin, " (from a session that sorts names differently, so its id is not ", id, "): using that run.")
+      id <- twin; dir <- file.path(runs_root(root), id); existing <- TRUE
+    }
+  }
 
   if (!existing) {
     dir.create(dir, recursive = TRUE, showWarnings = FALSE)

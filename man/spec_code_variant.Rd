@@ -19,7 +19,7 @@ spec_code_variant(
 \item{base_run}{Name or id of the run to build on, as registered where the code will run.}
 
 \item{x}{Named list of choices as for \code{\link[=spec_apply]{spec_apply()}}: \code{name} (required) and any of \code{notes}, \code{outcomes}, \code{f_X}, \code{f_Z},
-\code{tr_col}, \code{heldout_weeks}, \code{backend}, \code{n_iter}, \code{burn_in}, \code{seed}. Stage 1 choices are not accepted: the twins are
+\code{tr_col}, \code{heldout_weeks}, \code{backend}, \code{n_iter}, \code{burn_in}, \code{seed}, \code{priors}. Stage 1 choices are not accepted: the twins are
 taken as they are.}
 
 \item{script_root}{Project folder written into the code.}

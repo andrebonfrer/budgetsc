@@ -182,22 +182,24 @@ test_that("the sampler that made a result is known, and Stage 2 can be redone (r
   skip_if(utils::packageVersion("scmBayesPost") < "0.4.10", "needs the corrected sampler")
   root <- persona_root(seed = 9); old <- options(budgetsc.root = root, scmBayesPost.warn_pseudo_panel = FALSE); on.exit(options(old), add = TRUE)
   run <- persona_run(root); f <- file.path(run$dir, "post", "numarrears.rds"); res <- readRDS(f)
-  expect_null(attr(bayes_tables(run, what = "moderators"), "note"))
+  ## the notes on the sampler; what the priors did is noted too (from 0.7.4) and tested in test-prior.R
+  sn <- function(...) { n <- attr(bayes_tables(run, ..., what = "moderators"), "note"); n <- n[!grepl("^prior on ", n)]; if (length(n)) n else NULL }
+  expect_null(sn())
 
   ## a result from before the record was kept: the version at registration decides
   old_res <- res; old_res$fitted_with <- NULL; saveRDS(old_res, f)
-  expect_null(attr(bayes_tables(run, what = "moderators"), "note"))                                  # registered with the corrected sampler
+  expect_null(sn())                                                                                  # registered with the corrected sampler
   pv <- readRDS(file.path(run$dir, "provenance.rds")); keep <- pv; pv$packages[["scmBayesPost"]] <- "0.4.9"; saveRDS(pv, file.path(run$dir, "provenance.rds"))
-  note <- attr(bayes_tables(run, "numarrears", what = "moderators"), "note")
+  note <- sn("numarrears")
   expect_match(note, "of personas were drawn with scmBayesPost 0.4.9 (the version installed when the run was registered)", fixed = TRUE); expect_match(note, "job_redo", fixed = TRUE)
   expect_identical(moderator_levels(run)$notes, note); expect_identical(persona_effects(run, list(a = list(gender = "F")), outcomes = "numarrears")$notes[1], note)
   ## the other outcome has its record: only the one without is named
-  expect_match(attr(bayes_tables(run, what = "moderators"), "note"), "of personas for numarrears were drawn with scmBayesPost 0.4.9", fixed = TRUE)
+  expect_match(sn(), "of personas for numarrears were drawn with scmBayesPost 0.4.9", fixed = TRUE)
   expect_true(any(grepl("NOTE. The moderator coefficients", utils::capture.output(run_report(run, root, boot = 50L, figures = FALSE)), fixed = TRUE)))
   ## the record with the result wins over the version at registration
-  saveRDS(res, f); expect_null(attr(bayes_tables(run, "numarrears", what = "moderators"), "note"))
+  saveRDS(res, f); expect_null(sn("numarrears"))
   res9 <- res; res9$fitted_with$scmBayesPost <- "0.4.9"; saveRDS(res9, f)
-  expect_match(attr(bayes_tables(run, "numarrears", what = "moderators"), "note"), "drawn with scmBayesPost 0.4.9. Versions before", fixed = TRUE)
+  expect_match(sn("numarrears"), "drawn with scmBayesPost 0.4.9. Versions before", fixed = TRUE)
   saveRDS(res, f); saveRDS(keep, file.path(run$dir, "provenance.rds"))
   ## an intercept-only second level has nothing to note, whatever made it
   expect_null(budgetsc:::.sampler_note(run, list(list(version = "0.4.9", source = "result")), 1L))

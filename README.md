@@ -103,6 +103,26 @@ Stage 2 needs scmBayesPost 0.4.10 or later. Earlier versions drew the moderator 
 and their chains did not mix where the unexplained spread of the effects is small. A run fitted before is marked where
 its results are read; `job_redo(run)` followed by a worker fits its Stage 2 again on the same twins.
 
+### Priors scaled to each outcome (0.7.4)
+
+The default priors of the second stage are in the outcome's own units, the same numbers for every outcome. The prior on
+the spread of adopters' effects (inverse gamma (5, 1) on its variance) says that the spread is about 0.5 whatever the
+outcome: it holds the reported spread of an outcome in small units up and can hold that of an outcome in large units
+down, and the moderator intervals are then too wide or too narrow. The prior on the moderator coefficients (variance
+1000) is flat for an outcome in small units and not for one in dollars. `priors_scaled()` takes every scale from the
+data instead, so that the model is the same whatever the units. It needs scmBayesPost 0.4.11 or later.
+
+```r
+r0 <- run_load("model1_fwb_plain", root)
+attr(bayes_tables(r0), "prior")      # where a prior and not the data set a result of the run as it was fitted
+r1 <- run_pipeline(spec_modify(r0$spec, "name" = "model1_fwb_plain_scaled", "sc.from" = r0$id,
+                               "post.priors" = priors_scaled()), root)      # Stage 2 only: the twins are copied
+run_writeup(list(r0, r1), root)      # the two side by side
+```
+
+The defaults are unchanged, so existing specifications keep their run ids. In the interface: Specify, section 8,
+"Priors of the second stage".
+
 ### Specifying where the data are not (0.7.1)
 
 The interface needs no data to specify a model. On a machine without the panel:

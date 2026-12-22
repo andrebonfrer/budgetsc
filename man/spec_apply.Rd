@@ -13,7 +13,8 @@ spec_apply(base, x)
 (held-out weeks), \code{match_outcomes}, \code{holdout_outcomes}, \code{band}, \code{min_post}, \code{min_eligible_donors}, \code{max_donors},
 \code{solver}, \code{lambda}, \code{augment} (\code{"none"} or \code{"ridge"}), \code{augment_lambda} (\code{NA} = tuned), \code{filters} (list). Stage 2:
 \code{outcomes}, \code{f_X}, \code{f_Z}, \code{tr_col}, \code{heldout_weeks} (\code{NULL} = as matched; left out together with a \code{sc_from}, the
-base's own setting is kept), \code{backend}, \code{n_iter}, \code{burn_in}, \code{seed}. Also \code{name}, \code{notes}, \code{sc_from}.}
+base's own setting is kept), \code{backend}, \code{n_iter}, \code{burn_in}, \code{seed}, \code{priors} (\code{"scaled"}: the priors scaled to each
+outcome, \code{\link[=priors_scaled]{priors_scaled()}}; \code{"outcome-units"}: the default priors). Also \code{name}, \code{notes}, \code{sc_from}.}
 }
 \value{
 The validated \code{bsc_spec}.
