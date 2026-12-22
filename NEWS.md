@@ -1,3 +1,43 @@
+# budgetsc 0.7.4
+
+Priors of the second stage that are scaled to each outcome, and tables that say where a prior and not the data set a
+result.
+
+* **Scaled priors.** `"post.priors" = priors_scaled()` takes every scale of the second stage from the data: a
+  half-Cauchy prior on the spread of adopters' effects whose scale is the standard deviation of the adopters' own
+  estimates (an upper bound on the spread), a normal prior on the moderator coefficients ten times as wide as that
+  scale, and the prior 1 / variance on the residual variance. The second stage is then the same model for an outcome and
+  for a multiple of it. It needs scmBayesPost 0.4.11 or later, which also draws the spread with the adopters' effects
+  integrated out, so that its chain moves when the spread is small; under an older sampler Stage 2 stops with a message.
+* **Why.** The default priors are in the outcome's own units. They stay the default, so the run ids and the results of
+  existing specifications do not change. The inverse gamma (5, 1) on the variance of the spread says that the spread is
+  about 0.5, between 0.33 and 0.71, whatever the outcome, and pulls the reported spread there from both sides. For an
+  outcome in small units it holds the spread up (not below about `sqrt(1 / (4 + J/2))` with J adopters): the
+  adopter-level effects are shrunk too little and the moderator intervals are too wide. For an outcome in large units
+  whose adopter-level effects are noisy it holds the spread down at the prior's own value: the adopter-level effects
+  are shrunk onto what the moderators predict and the moderator intervals are too narrow. The normal prior with
+  variance 1000 on the moderator coefficients pulls a coefficient whose standard error is 20 more than a quarter of the
+  way to zero.
+* **A fit on the same twins.** `spec_modify(run$spec, "name" = "<new name>", "sc.from" = run$id,
+  "post.priors" = priors_scaled())` is a new run whose Stage 1 is copied from the run it names; only Stage 2 is fitted.
+* **Where a prior speaks.** `bayes_tables()` has an attribute `prior`: for each fitted outcome the prior, the reported
+  spread, the floor of the inverse gamma, whether the spread sits at that floor (`at_floor`), whether its posterior is
+  the prior itself (`at_prior`: its mean inside the prior's central 90% range and at least half as uncertain as the
+  prior), and how far the prior on the moderator coefficients pulls the least precisely estimated coefficient toward
+  zero (`gamma_pull`, the posterior variance over the prior variance). The tables' notes and the write-up say where any
+  of these applies (paragraph "Priors" under the checks; the settings table lists the three priors). This reads stored
+  results, so it works for runs fitted before, with any version of the sampler.
+* **Interface.** Specify, section 8, "Priors of the second stage": in the outcome's own units (as before), or scaled to
+  each outcome. In `spec_apply()` and `spec_code_variant()` the choice is `priors = "scaled"` or `"outcome-units"`; a
+  model that does not change the choice keeps its priors and its run id. A script that sets the choice requires
+  budgetsc 0.7.4 where it runs, because an older `spec_apply()` would ignore it.
+* **Run ids and the locale.** `spec_id()` sorts the fields of a specification in the collation order of the session,
+  so one specification had one id in a session in the C locale and another in a UTF-8 session, and registering it from
+  both made two runs. No id is changed; `run_register()` now finds a specification that was registered under the other
+  order by its content and returns that run, with a message.
+* `spread_prior_label()` says the prior on the spread in words. `post.priors` is checked by `spec_validate()`.
+* Stored tables are computed once more (they gain the record of the priors).
+
 # budgetsc 0.7.3
 
 A write-up of runs for readers who were not at the analysis, and a search for personas with a target effect.

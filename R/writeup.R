@@ -108,8 +108,8 @@ headline_reading <- function(x) {
   fq <- tryCatch(fit_quality(r, cache = TRUE), error = function(e) NULL)
   smp <- tryCatch(readRDS(file.path(r$dir, "sample.rds")), error = function(e) NULL)
   src <- if (!is.null(r$spec$sc$from)) tryCatch(suppressMessages(run_load(r$spec$sc$from, root))$name, error = function(e) as.character(r$spec$sc$from)) else NULL
-  list(run = r, outcomes = o, left = setdiff(as.character(r$spec$post$outcomes), o), h = hr, pop = bt$population, mod = bt$moderators, sampler = bt$sampler, notes = attr(bt, "note"),
-       old_sampler = isTRUE(attr(bt, "old_sampler")), fitted = attr(bt, "fitted_with"), fq = fq, sample = smp, twins_from = src)
+  list(run = r, outcomes = o, left = setdiff(as.character(r$spec$post$outcomes), o), h = hr, pop = bt$population, mod = bt$moderators, sampler = bt$sampler, notes = grep("^prior on ", attr(bt, "note") %||% character(0), value = TRUE, invert = TRUE),   # what the priors did is said under the checks, in the reader's words (.wu_prior)
+       old_sampler = isTRUE(attr(bt, "old_sampler")), prior = attr(bt, "prior"), fitted = attr(bt, "fitted_with"), fq = fq, sample = smp, twins_from = src)
 }
 
 # The first-level formula as text; a run that sets none has a constant and the step.
@@ -280,6 +280,37 @@ headline_reading <- function(x) {
     out <- c(out, list(.wu_p("**Sampler.** ", if (!nf) sprintf("All %d monitored quantities pass the checks (effective sample size of at least 200, and the two halves of the chain agree).", nrow(s)) else
       sprintf("%d of the %d monitored quantities are flagged (effective sample size below 200, or the two halves of the chain differ), for %s. A flagged quantity has a posterior mean that is less exact than its digits suggest; a longer chain settles it.",
               nf, nrow(s), .wu_and(.wu_label(fo, labels)))))) }
+  c(out, .wu_prior(R, labels))
+}
+
+# The priors of the second stage: which, whether the spread of an outcome sits at the floor of the inverse gamma, and
+# whether the prior on the moderator coefficients pulls an estimate toward zero
+.wu_prior <- function(R, labels) {
+  pt <- R$prior; if (is.null(pt) || !nrow(pt)) return(NULL)
+  pt <- data.table::as.data.table(pt); hc <- pt$prior == "half-cauchy"; fl <- pt[pt$at_floor %in% TRUE]
+  sp <- R$run$spec; p <- .prior_of(sp); gsd <- if ("gamma_prior_sd" %in% names(pt)) pt$gamma_prior_sd else NA_real_; gs <- unique(.sg(gsd[is.finite(gsd)]))
+  lead <- "Adopters' effects scatter around what the moderators predict. "
+  hc_txt <- "a half-Cauchy whose scale is the spread of the adopters' own estimates, which is an upper bound on the scatter; it has no floor."
+  txt <- if (all(hc) && isTRUE(p$gamma_scaled) && all(p$sigma == 0))
+      paste0("Every prior of the second stage takes its scale from the data, so the model is the same whatever the units of an outcome. ", lead, "The prior on the size of that scatter is ", hc_txt,
+             " The prior on the moderator coefficients is ", format(sp$post$priors$gamma_scale %||% 10), " times as wide as that scale.") else
+    paste0(lead, if (all(hc)) paste0("The prior on the size of that scatter is scaled to each outcome: ", hc_txt) else
+        paste0("The prior on the size of that scatter is ", spread_prior_label(sp), if (any(hc)) " for some outcomes and scaled to the outcome for others" else "", ". ",
+               if ("prior_lo" %in% names(pt) && any(is.finite(pt$prior_lo))) paste0("It says that the scatter is between about ", .sg(min(pt$prior_lo, na.rm = TRUE)), " and ", .sg(max(pt$prior_hi, na.rm = TRUE)), " whatever the outcome, and with ") else "With ",
+               .fmt_n(max(pt$adopters, na.rm = TRUE)), " adopters it keeps the reported scatter above about ", .sg(max(pt$floor, na.rm = TRUE)), " whatever the data say."),
+      if (isTRUE(p$gamma_scaled)) " The prior on the moderator coefficients is scaled to each outcome." else if (length(gs))
+        paste0(" The prior on the moderator coefficients is normal with standard deviation ", paste(gs, collapse = ", "), ", in the units of each outcome."))
+  out <- list(.wu_p("**Priors.** ", txt))
+  if (nrow(fl)) out <- c(out, list(.wu_note(paste0("For ", .wu_and(.wu_label(fl$outcome, labels)), " the scatter that the model reports sits at that floor, so it is the prior's and not the data's. ",
+      "The average effect is hardly touched by this. The moderator intervals of ", if (nrow(fl) == 1L) "this outcome" else "these outcomes",
+      " are wider than the data warrant, so a moderator may be missing from the sentences above; a fit with the priors scaled to each outcome settles it."), "warn")))
+  ap <- if ("at_prior" %in% names(pt)) pt[pt$at_prior %in% TRUE] else pt[0]
+  if (nrow(ap)) out <- c(out, list(.wu_note(paste0("For ", .wu_and(.wu_label(ap$outcome, labels)), " the scatter that the model reports is the prior's own value, and as uncertain as the prior: the data did not move it. ",
+      "If the data would put the scatter well above it, the adopters' own effects are pulled onto what the moderators predict and the moderator intervals of ", if (nrow(ap) == 1L) "this outcome" else "these outcomes",
+      " are narrower than the data warrant; a fit with the priors scaled to each outcome settles it."), "warn")))
+  gp <- if ("gamma_pull" %in% names(pt)) pt[is.finite(pt$gamma_pull) & pt$gamma_pull > 0.05] else pt[0]
+  if (nrow(gp)) out <- c(out, list(.wu_note(paste0("For ", .wu_and(.wu_label(gp$outcome, labels)), " the prior on the moderator coefficients is not flat: it pulls the least precisely estimated coefficient about ",
+      .wu_and(sprintf("%.0f%%", 100 * gp$gamma_pull)), " of the way to zero", if (nrow(gp) > 1L) ", in that order" else "", ". A fit with the priors scaled to each outcome removes this."), "warn")))
   out
 }
 
@@ -299,7 +330,8 @@ headline_reading <- function(x) {
                c("Second level", if (is.null(po$f_Z)) "average effect only" else paste(as.character(po$f_Z), collapse = " ")),
                if (length(md)) c("Moderator definitions", paste(sprintf("%s: %s", names(md), vapply(md, val, "")), collapse = "; ")),
                c("Sampler", sprintf("%s draws, of which %s discarded; seed %s; %s", val(po$gibbs$n_iter), val(po$gibbs$burn_in), val(po$gibbs$seed), val(po$backend))),
-               if (length(po$priors)) c("Priors", paste(sprintf("%s = %s", names(po$priors), vapply(po$priors, val, "")), collapse = "; ")),
+               c("Priors", .priors_label(sp)),
+               if (length(po$priors)) c("Priors as set (post.priors)", paste(sprintf("%s = %s", names(po$priors), vapply(po$priors, val, "")), collapse = "; ")),
                if (nzchar(fitted)) c("Fitted with", paste0(fitted, if (nzchar(when)) paste0("; ", when) else "")))
   rows <- .wu_drop(rows); .wu_table(data.frame(Setting = vapply(rows, `[`, "", 1L), Value = vapply(rows, `[`, "", 2L), stringsAsFactors = FALSE), sprintf("Settings of %s.", r$name))
 }

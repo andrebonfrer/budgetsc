@@ -52,7 +52,7 @@ average effect and of sigma, for a trace plot).
 The posterior sd of the average effect is too small as a standard error; read it beside the model-free intervals of
 \code{\link[=headline_table]{headline_table()}}.
 
-The result carries an attribute \code{note} (a character vector) in two cases. (1) The moderator coefficients were drawn
+The result carries an attribute \code{note} (a character vector) in three cases; the third is described below. (1) The moderator coefficients were drawn
 with scmBayesPost before 0.4.10: that sampler drew them with the wrong covariance, so their intervals are not reliable
 until Stage 2 is fitted again (\code{\link[=job_redo]{job_redo()}}). (2) The chain did not mix for an outcome: the effective sample size of
 the average effect is below 100 and below a quarter of the draws. Its posterior summaries then depend on where the
@@ -62,4 +62,16 @@ adopter's effect.
 The attribute \code{fitted_with} is a data.table with one row per outcome: the version of scmBayesPost that drew the result
 (\code{source} says whether it was recorded with the result or is the version installed when the run was registered), and,
 for results of budgetsc 0.7.2 or later, the version of budgetsc and the time of the fit.
+
+The attribute \code{prior} is a data.table with one row per outcome that says what the priors of the second stage did:
+\code{prior} and \code{draw} (the prior on the spread of adopters' effects and how it was drawn), \code{a}, \code{b} and \code{floor} (inverse
+gamma: its parameters and the value below which it does not let the reported spread fall with this many adopters) or
+\code{scale} (half-Cauchy: its scale for the effect, an upper bound on the spread taken from the data), \code{spread} and
+\code{spread_sd} (posterior mean and sd of the spread), \code{at_floor} (the spread sits at the floor: below 1.5 times it),
+\code{prior_lo}, \code{prior_hi} and \code{at_prior} (the central 90\% range of what the inverse gamma says about the spread, and
+whether the posterior is that prior itself: its mean inside the range and at least half as uncertain as the prior),
+\code{gamma_prior_sd} and \code{gamma_pull} (the prior standard deviation of the moderator coefficients, and how far it pulls
+the least precisely estimated coefficient toward zero: its posterior variance over the prior variance). Where
+\code{at_floor} or \code{at_prior} holds, or \code{gamma_pull} is above 0.05, the prior and not the data set that part of the result,
+and \code{note} says so (3); fitting Stage 2 again with \code{\link[=priors_scaled]{priors_scaled()}} settles it.
 }

@@ -81,7 +81,7 @@ fit_post_one <- function(run, outcome, lock = NULL, backend = NULL) {
     data.table::fwrite(data.table::data.table(customer_id = drop_ids, reason = "missing or non-finite moderator in f_Z"),
                        file.path(run$dir, "tables", "post_units_left_out.csv"))
   }
-  if (is.null(backend)) .check_sampler(spec, run, outcome)
+  if (is.null(backend)) { .check_sampler(spec, run, outcome); .check_prior_support(spec) }
   fun <- backend %||% switch(spec$post$backend %||% "scmbayes",
                               scmbayes = post_backend_scmbayes, scmbayes_gap = post_backend_gap, stub = post_backend_stub,
                               stop("unknown post backend"))

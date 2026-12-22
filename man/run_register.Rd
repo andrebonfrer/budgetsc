@@ -20,5 +20,8 @@ A \code{bsc_run} object: \code{id}, \code{name}, \code{dir}, \code{spec}.
 \description{
 Creates \verb{Runs/<run_id>/}, writes \code{spec.yml}/\code{spec.rds} and \code{provenance.rds},
 and appends a registry row. Registering an identical spec again returns the
-existing run (same id) without duplicating anything.
+existing run (same id) without duplicating anything. That holds too when the
+run was registered from a session in which names sort differently and its id
+is therefore not \code{\link[=spec_id]{spec_id()}} of the specification here: the registered run is
+found by its content and returned under the id it has.
 }
