@@ -407,3 +407,17 @@ test_that("the application writes scripts for another folder, also for a run it 
     session$setInputs(b_load_design = 2); expect_null(rv$base$remote)
   })
 })
+
+test_that("Stage 1 started with root = finds the panel file whatever the working directory (0.7.5)", {
+  root <- iface_root(n_treated = 30, n_later = 50, n_never = 0)
+  old <- options(budgetsc.root = NULL); env <- Sys.getenv("BUDGETSC_ROOT", unset = NA); Sys.unsetenv("BUDGETSC_ROOT")
+  wd <- setwd(tempdir())                                                                     # anywhere but the project
+  on.exit({ setwd(wd); options(old); if (!is.na(env)) Sys.setenv(BUDGETSC_ROOT = env) }, add = TRUE)
+  a <- run_register(iface_stub("name" = "elsewhere"), root)
+  expect_identical(budgetsc:::.run_root(a), normalizePath(root))
+  res <- serve_runs(a$id, root, stages = "sc", sleep = 0.1)                                  # the job has the run, not the root: before 0.7.5 "Panel file not found"
+  expect_true(all(res$ok)); expect_true(file.exists(file.path(a$dir, "sc_fit.rds")))
+  b <- run_register(iface_stub("name" = "by_hand", "sample.n_lags" = 20L), root)
+  expect_s3_class(run_sample(b), "bsc_sample")                                               # by hand, without the root
+  expect_null(budgetsc:::.run_root(list(dir = file.path(tempdir(), "not_a_registered_run"))))   # a run object made by hand: the usual lookup
+})

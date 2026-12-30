@@ -326,6 +326,20 @@ document.addEventListener('click', function(e) {
       shiny::tabPanel("Spread and variance explained", note("sigma: sd of the weekly gap around its fitted line. omega: sd across adopters of each first-level coefficient; for the effect, the spread the moderators do not explain."), shiny::uiOutput("m_hyper")),
       shiny::tabPanel("Adopters", note("Distribution of the adopters' posterior mean effects. 'Clearly' means a posterior probability above 0.95."), shiny::uiOutput("m_adopters"))))
 
+  tab_tab <- shiny::tabPanel("Tables",
+    note("One table per outcome, with one column for each run in view, in the order of the box at the top: the average effect and its 95% interval, the model-free effect and its bootstrap interval, ",
+         "the intercept and every moderator of the second level in its group, the number of adopters and the sample. A run that does not have a moderator has an empty cell there. Nothing is fitted. ",
+         "Save writes one HTML page, LaTeX (booktabs), Markdown and CSV."),
+    row(col(4, shiny::textInput("t_models", "Headings of the columns, separated by commas (empty: Model N for a run named model<N>_..., else the run's name)", "", width = "100%")),
+        col(3, sel("t_outcomes", "Outcomes (empty = all)")),
+        col(2, shiny::radioButtons("t_cells", "Moderator cells", c("mean (sd)" = "sd", "mean [95% interval]" = "ci"))),
+        col(3, tags$div(style = "padding-top: 25px;", shiny::actionButton("t_go", "Make the tables", class = "btn-primary"), shiny::actionButton("t_save", "Save")))),
+    row(col(2, shiny::checkboxInput("t_mf", "Model-free rows", TRUE, width = "100%")), col(2, shiny::numericInput("t_boot", "Bootstrap replications", 1000, min = 0, step = 500)),
+        col(8, sec("Names and groups of the moderator rows", open = TRUE,
+                   note("One line per moderator: term = name | group. Change a name or a group and press Make the tables again. The box fills in when the tables are made; a line that is deleted comes back with the built-in name."),
+                   shiny::textAreaInput("t_terms", NULL, "", rows = 6, width = "100%")))),
+    shiny::uiOutput("t_saved"), shiny::uiOutput("t_tables"))
+
   tab_diag <- shiny::tabPanel("Diagnostics",
     row(col(5, sel("d_run", "Run", multiple = FALSE)), col(7, tags$div(style = "padding-top: 25px;", shiny::actionButton("d_fit_go", "Compute the fit checks", class = "btn-primary"), shiny::actionButton("d_sam_go", "Read the sampler checks"),
                                                                     shiny::actionButton("d_save", "Save")))),
@@ -384,7 +398,7 @@ document.addEventListener('click', function(e) {
       tags$ol(
         tags$li(tags$b("Specify."), " Start from a design or from a registered run, choose the pre-weeks, the held-out weeks, the series to match, the outcomes, the regression and the moderators. The panel on the right says whether the model is valid and shows it as R code. Register it."),
         tags$li(tags$b("Run."), " Start workers in the background. Stage 1 builds the twins (one job per run); Stage 2 runs the regression (one job per outcome). A run that reuses another run's twins only copies them in Stage 1."),
-        tags$li(tags$b("Read."), " Put finished runs in view and open Headline, Moderators, Diagnostics and Figures. The first reading of a run takes a while because it reads the draws or the panel; after that it is stored with the run."),
+        tags$li(tags$b("Read."), " Put finished runs in view and open Headline, Moderators, Tables, Diagnostics and Figures. The first reading of a run takes a while because it reads the draws or the panel; after that it is stored with the run."),
         tags$li(tags$b("Write up."), " With the runs in view, Write-up writes one document with the results in sentences, tables and figures: HTML to read and print, Markdown, and LaTeX for the paper.")),
       tags$h4("Where things are"),
       tags$ul(
@@ -402,6 +416,10 @@ document.addEventListener('click', function(e) {
                 "for an outcome in small units it holds the reported spread up and the moderator intervals are too wide; for an outcome in large units it can hold the spread down and they are too narrow, and the prior on the moderator coefficients pulls them toward zero. ",
                 "Moderators names in red the outcomes where the stored results show this. Choosing \"Scaled to each outcome\" in Specify, section 8, with the twins of the run kept, fits Stage 2 again as a new run with every scale taken from the data (",
                 tags$code("priors_scaled()"), "; scmBayesPost 0.4.11 or later). The model-free estimates do not depend on any prior."),
+        tags$li(tags$b("Tables"), " puts the runs in view side by side, one table per outcome and one column per run: the average effect with its interval, the model-free effect with its bootstrap interval, ",
+                "the moderators in their groups and the number of adopters. The columns follow the order of the runs in the box at the top; a run named ", tags$code("model2_..."), " is headed Model 2. ",
+                "A moderator that is not 0/1 is standardised among the adopters of each run, so \"per sd\" is that run's standard deviation. Save writes HTML, LaTeX, Markdown and CSV (",
+                tags$code("model_tables()"), ", ", tags$code("write_model_tables()"), ")."),
         tags$li("With a two-sided trend the effect is the jump at adoption, not the average post effect."),
         tags$li("A held-out shift that is as large as the effect says the gap opened before the budget was set."),
         tags$li("Where a design masks post weeks, late event weeks rest on few adopters; the gap figure draws them faint."),
@@ -424,17 +442,17 @@ document.addEventListener('click', function(e) {
         tags$li("The machine that runs the scripts needs the same version of budgetsc, and no Shiny.")),
       tags$h4("From a script"),
       tags$p("Everything here is a function of the package: ", tags$code("spec_from_design()"), ", ", tags$code("spec_apply()"), ", ", tags$code("spec_code()"), ", ", tags$code("spec_code_variant()"), ", ", tags$code("spec_check()"), ", ", tags$code("worker_launch()"), ", ", tags$code("serve_runs()"), ", ", tags$code("run_report()"), ", ",
-             tags$code("runs_overview()"), ", ", tags$code("headline_table()"), ", ", tags$code("bayes_tables()"), ", ", tags$code("gamma_layout()"), ", ", tags$code("moderator_levels()"), ", ", tags$code("persona_effects()"), ", ", tags$code("persona_layout()"), ", ", tags$code("persona_search()"), ", ", tags$code("run_writeup()"), ", ", tags$code("headline_reading()"), ", ", tags$code("fit_quality()"), ", ", tags$code("gap_path()"), " and the ", tags$code("plot_*()"), " functions.")))
+             tags$code("runs_overview()"), ", ", tags$code("headline_table()"), ", ", tags$code("bayes_tables()"), ", ", tags$code("gamma_layout()"), ", ", tags$code("moderator_levels()"), ", ", tags$code("persona_effects()"), ", ", tags$code("persona_layout()"), ", ", tags$code("persona_search()"), ", ", tags$code("run_writeup()"), ", ", tags$code("model_tables()"), ", ", tags$code("write_model_tables()"), ", ", tags$code("headline_reading()"), ", ", tags$code("fit_quality()"), ", ", tags$code("gap_path()"), " and the ", tags$code("plot_*()"), " functions.")))
 
   shiny::navbarPage(title, id = "tabs", header = tags$div(tags$head(tags$style(shiny::HTML(.APP_CSS)), tags$script(shiny::HTML(.APP_JS))), header),
-                    tab_runs, tab_spec, tab_run, tab_head, tab_mod, tab_diag, tab_fig, tab_write, tab_help)
+                    tab_runs, tab_spec, tab_run, tab_head, tab_mod, tab_tab, tab_diag, tab_fig, tab_write, tab_help)
 }
 
 .app_server <- function(root, out_dir, refresh = 10, script_root = NULL) {
   force(root); force(out_dir); force(script_root)
   function(input, output, session) {
     tags <- shiny::tags
-    rv <- shiny::reactiveValues(tick = 0, base = NULL, cat = NULL, cols = NULL, headline = NULL, h_saved = NULL, bayes = list(), bayes_all = NULL, m_saved = NULL, persona = NULL, psearch = NULL, ps_saved = NULL, writeup = NULL, p_saved = NULL,
+    rv <- shiny::reactiveValues(tick = 0, base = NULL, cat = NULL, cols = NULL, headline = NULL, h_saved = NULL, bayes = list(), bayes_all = NULL, m_saved = NULL, persona = NULL, psearch = NULL, ps_saved = NULL, writeup = NULL, p_saved = NULL, mtab = NULL, t_saved = NULL,
                                 fit = NULL, weights = NULL, sampler = NULL, trace = NULL, d_saved = NULL, wsel = NULL, wtick = 0, draw = NULL, g_saved = NULL)
     notify <- function(msg, type = "message", duration = 6) shiny::showNotification(msg, type = type, duration = duration)
     try_or <- function(expr, what) tryCatch(expr, error = function(e) { notify(paste0(what, ": ", conditionMessage(e)), "error", 12); NULL })
@@ -798,6 +816,30 @@ document.addEventListener('click', function(e) {
       for (o in unique(h$outcome)) .save_table(headline_layout(h, "outcome", o), d, paste0("headline_", o, "_", st), paste("Headline effects:", o))
       rv$h_saved <- sprintf("Saved under %s: headline_long_%s.csv, headline_glance_%s and one table per outcome (csv, md, tex).", d, st, st) })
     output$h_saved <- shiny::renderUI(if (!is.null(rv$h_saved)) tags$p(class = "bsc-ok", rv$h_saved))
+
+    # ---- Tables: one per outcome, the runs in view as columns ----------------------------------------------------------
+    shiny::observe({ o <- outcomes_of(view()); shiny::updateSelectizeInput(session, "t_outcomes", choices = o, selected = shiny::isolate(intersect(input$t_outcomes, o))) })
+    on(input$t_go, {
+      ids <- view(); if (!length(ids)) return(notify("Put finished runs in view first (Runs tab, or the box at the top).", "warning"))
+      mn <- trimws(strsplit(input$t_models %||% "", ",", fixed = TRUE)[[1]]); mn <- mn[nzchar(mn)]
+      if (length(mn) && length(mn) != length(ids)) return(notify(sprintf("%d headings for %d runs in view: give one heading per run, or none.", length(mn), length(ids)), "warning", 10))
+      tt <- .mt_parse_terms(input$t_terms)
+      x <- shiny::withProgress(message = "Reading the draws", value = 0, try_or(model_tables(ids, models = if (length(mn)) mn else NULL, outcomes = if (length(input$t_outcomes)) input$t_outcomes else NULL,
+        cells = input$t_cells %||% "sd", model_free = isTRUE(input$t_mf), boot = if (is.null(input$t_boot) || is.na(input$t_boot)) 1000L else as.integer(input$t_boot), labels = tt$labels, groups = tt$groups,
+        root = root, cache = TRUE, progress = function(i, n, label) shiny::setProgress((i - 1) / n, detail = label)), "tables"))
+      if (is.null(x)) return()
+      rv$mtab <- x; rv$t_saved <- NULL
+      ## the box lists every moderator of these tables: what was typed stays, rows that are new to it are added with the names they got
+      new <- x$terms[!x$terms$term %in% c(names(tt$labels), names(tt$groups)), , drop = FALSE]; old <- trimws(input$t_terms %||% "")
+      if (nrow(new)) shiny::updateTextAreaInput(session, "t_terms", value = paste(c(if (nzchar(old)) old, .mt_terms_text(new)), collapse = "\n"))
+    })
+    output$t_tables <- shiny::renderUI({ x <- rv$mtab
+      if (is.null(x)) return(tags$p(class = "bsc-note", "Put the finished runs in view, in the order the columns are to have, and press Make the tables. The first time a run is read takes a while; after that it is stored with the run."))
+      shiny::HTML(paste(.mt_html(x, page = FALSE), collapse = "\n")) })
+    on(input$t_save, { x <- rv$mtab; if (is.null(x)) return(notify("Nothing made yet.", "warning")); d <- file.path(out_dir, "tables"); st <- paste0(.mt_stem(x), "_", stamp())
+      write_model_tables(x, d, stem = st)
+      rv$t_saved <- sprintf("Saved under %s: %s.html, .tex and .md, one .csv and one .tex per outcome, %s_long.csv and %s_terms.csv.", d, st, st, st) })
+    output$t_saved <- shiny::renderUI(if (!is.null(rv$t_saved)) tags$p(class = "bsc-ok", rv$t_saved))
 
     # ---- Moderators --------------------------------------------------------------------------------------------------
     read_bayes <- function(ids, outcomes = NULL) { out <- list()

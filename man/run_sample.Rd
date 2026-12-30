@@ -9,7 +9,8 @@ run_sample(run, root = NULL)
 \arguments{
 \item{run}{A \code{bsc_run}.}
 
-\item{root}{Project root.}
+\item{root}{Project root. Default: the project the run is registered under (the folder that holds its \code{Runs} folder), so
+that the panel file is found whatever the working directory and whether or not \code{options(budgetsc.root = )} is set.}
 }
 \value{
 The \code{bsc_sample}, invisibly.

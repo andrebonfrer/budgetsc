@@ -8,12 +8,14 @@
 #' `panel.rds` (the sample's rows, with derived columns) and `sample.rds`, and
 #' `sample_funnel.csv` under `tables/`.
 #' @param run A `bsc_run`.
-#' @param root Project root.
+#' @param root Project root. Default: the project the run is registered under (the folder that holds its `Runs` folder), so
+#'   that the panel file is found whatever the working directory and whether or not `options(budgetsc.root = )` is set.
 #' @return The `bsc_sample`, invisibly.
 #' @export
 run_sample <- function(run, root = NULL) {
   spec <- run$spec
   if (!is.null(spec$sc$from)) return(invisible(run_reuse_sc(run)))      # sc.from: sample, panel and SC fit come from the source run
+  root <- root %||% .run_root(run)                                      # a job has the run, not the root it was started with
   p <- load_panel(spec, root)
   derive_outcomes(p, focal = spec$derive$focal_spend, winsor_probs = spec$derive$winsor_probs,
                   roll_n = spec$derive$roll_n, cv_basis = spec$derive$cv_basis)
@@ -37,6 +39,13 @@ run_sample <- function(run, root = NULL) {
   mark_done(run, "sample")
   bsc_log(run, "sample: ", sum(smp$ids$role == "treated"), " treated / ", sum(smp$ids$role == "donor"), " donors")
   invisible(smp0)
+}
+
+# The project root a run is registered under: <root>/Runs/<id>. NULL when the run's folder is not laid out that way
+# (a run object made by hand), which leaves the usual lookup of bsc_root().
+.run_root <- function(run) {
+  d <- run$dir; if (is.null(d) || !nzchar(d) || !identical(basename(dirname(d)), "Runs")) return(NULL)
+  dirname(dirname(d))
 }
 
 #' Run the SC stage (with its own lock) and diagnostics
