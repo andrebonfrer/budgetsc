@@ -1,3 +1,15 @@
+# budgetsc 0.7.5
+
+## Fixed
+
+* Stage 1 started by hand with the project root as an argument, `serve_runs(id, root = "/path")` or
+  `worker(job_fun_default(), root = "/path")`, from a working directory other than that root, and without
+  `options(budgetsc.root = )` or the environment variable `BUDGETSC_ROOT`, failed with "Panel file not found" under the
+  working directory: the Stage 1 job built its sample without the root it was started with. `run_sample()` now takes
+  the root from the run itself (the folder that holds its `Runs` folder) when none is given, so `run_sample(run)` by
+  hand finds the panel file too. Scripts written by the interface, `worker_launch()` and the interface itself set the
+  root and were not affected. No result changes.
+
 # budgetsc 0.7.4
 
 Priors of the second stage that are scaled to each outcome, and tables that say where a prior and not the data set a
