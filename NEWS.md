@@ -1,5 +1,24 @@
 # budgetsc 0.7.5
 
+## Tables by outcome, with one column per model
+
+* `model_tables()` puts several fitted runs side by side, as a paper's results table does: one table per outcome in
+  which every run is a column. The rows are the average effect across adopters and its 95% credible interval, the
+  model-free effect and its bootstrap interval, the intercept and every moderator of the second level, the number of
+  adopters and the sample. A run that does not have a moderator has an empty cell in that row. Nothing is fitted: the
+  numbers are those of `headline_table()` and `bayes_tables()`.
+* Moderators are named as in `run_writeup()` and listed under financial circumstances, budget characteristics and
+  customer characteristics ("Other moderators" for a column the package does not know); `labels` and `groups` change
+  names and headings. A column is headed "Model N" for a run named `model<N>_...`, otherwise by the model name stored
+  with the run or the run's name; `models` sets the headings. `cells = "ci"` gives the mean and its 95% interval in
+  the moderator rows instead of the mean and sd.
+* `write_model_tables()` writes the tables as one HTML page with the models' set-up at the top, as LaTeX (one booktabs
+  table per outcome, in one file and one file each; many columns are scaled to the line width), as Markdown and as CSV,
+  with every number behind the tables in `<stem>_long.csv`.
+* The interface has a tab **Tables**, for the runs in view in the order of the box at the top: headings, outcomes, the
+  form of the moderator cells and the model-free rows are chosen there, the names and groups of the moderator rows can
+  be edited in a box, and Save writes the files under `Revision/app/tables/`.
+
 ## Fixed
 
 * Stage 1 started by hand with the project root as an argument, `serve_runs(id, root = "/path")` or

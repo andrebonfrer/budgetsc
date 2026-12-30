@@ -99,6 +99,23 @@ run_writeup("model1_fwb_plain", root = root, labels = c(numarrears = "arrears pe
 An effect is called supported only when the model's interval and the model-free interval both exclude zero with the same
 sign (`headline_reading()`). In the interface: the Write-up tab, for the runs in view.
 
+### Tables by outcome, one column per model (0.7.5)
+
+`model_tables()` puts several fitted runs side by side: one table per outcome in which every run is a column, with the
+average effect and its interval, the model-free effect and its bootstrap interval, every moderator of the second level
+in its group (financial circumstances, budget characteristics, customer characteristics), the number of adopters and
+the sample. A run that does not have a moderator has an empty cell. Nothing is fitted.
+
+```r
+x <- model_tables(c("model1_fwb_plain", "model2_fwb_plain"), root = root)      # headed Model 1 and Model 2, from the run names
+x                                                                              # prints the tables
+write_model_tables(x, file.path(root, "Revision", "tables"))                   # .html, .tex (booktabs), .md and .csv
+model_tables(runs, models = c("All adopters", "No spike"), cells = "ci",
+             labels = c(genderM = "Male"), groups = c(numgoalcats = "Budget characteristics"), root = root)
+```
+
+In the interface: the Tables tab, for the runs in view, in the order of the box at the top.
+
 Stage 2 needs scmBayesPost 0.4.10 or later. Earlier versions drew the moderator coefficients with the wrong covariance,
 and their chains did not mix where the unexplained spread of the effects is small. A run fitted before is marked where
 its results are read; `job_redo(run)` followed by a worker fits its Stage 2 again on the same twins.
